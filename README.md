@@ -44,9 +44,17 @@
 
 ## 安装
 
-### 用 Release 里的 zip（推荐）
+### 用 npm（推荐）
 
-1. 下载本仓库最新 Release 的 `dsh-element-ref-<版本>.zip`（当前 [v0.9.1](https://github.com/kanxue0201/dsh-element-ref/releases/tag/v0.9.1)），解压到任意目录（不必是工作区）。
+```bash
+dsh plugin --profile web add dsh-element-ref
+```
+
+装的是 [npm 上的 `dsh-element-ref`](https://www.npmjs.com/package/dsh-element-ref)，最新版 `0.10.0`。包里只有 `lib/`、`cordis.patch.yml`、`README.md`、`CHANGELOG.md`、`LICENSE`，没有安装脚本，不需要 `allowBuilds` 审批。
+
+### 用 Release 里的 zip（离线安装）
+
+1. 下载本仓库最新 Release 的 `dsh-element-ref-<版本>.zip`（当前 [v0.10.0](https://github.com/kanxue0201/dsh-element-ref/releases/tag/v0.10.0)），解压到任意目录（不必是工作区）。
 2. 在解压目录执行：
 
    ```bash
