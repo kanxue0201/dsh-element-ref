@@ -50,11 +50,11 @@
 dsh plugin --profile web add dsh-element-ref
 ```
 
-装的是 [npm 上的 `dsh-element-ref`](https://www.npmjs.com/package/dsh-element-ref)，最新版 `0.10.0`。包里只有 `lib/`、`cordis.patch.yml`、`README.md`、`CHANGELOG.md`、`LICENSE`，没有安装脚本，不需要 `allowBuilds` 审批。
+装的是 [npm 上的 `dsh-element-ref`](https://www.npmjs.com/package/dsh-element-ref)。包里只有 `lib/`、`cordis.patch.yml`、`README.md`、`CHANGELOG.md`、`LICENSE`，没有安装脚本，不需要 `allowBuilds` 审批。
 
 ### 用 Release 里的 zip（离线安装）
 
-1. 下载本仓库最新 Release 的 `dsh-element-ref-<版本>.zip`（当前 [v0.10.0](https://github.com/kanxue0201/dsh-element-ref/releases/tag/v0.10.0)），解压到任意目录（不必是工作区）。
+1. 下载本仓库 [最新 Release](https://github.com/kanxue0201/dsh-element-ref/releases/latest) 里的 `dsh-element-ref-<版本>.zip`，解压到任意目录（不必是工作区）。
 2. 在解压目录执行：
 
    ```bash
@@ -141,12 +141,6 @@ node scripts/install-into-profile.mjs
 - **页面半**（`lib/picker.js`）：注入页面的 IIFE，负责高亮、编号、气泡、样式面板与取色弹层；版本号与宿主协商，旧版本会自动升级。
 - 插件不调用模型、不改你的代码：它只把「这一个元素」变成结构化上下文，交给普通对话。
 
-### 改文件会影响正在运行的应用
-
-`lib/*.js` 一变，DSH 立刻热重载；如果那一刻文件是半截的（普通「截断再写」就是这样），
-导入器会抛 `SyntaxError`，而模块求值阶段的异常插件无法自己捕获，整个 web boot 会报
-`1 entry did not activate`。本仓库因此提供了 `scripts/apply-edit.mjs`（见下），发布流程里也用它。
-
 ### 改文件请走 `apply-edit`
 
 DSH 会在文件一变就热重载 `lib/*.js`。普通的"先截断再写"会让导入器读到**半个 bundle**，抛出
@@ -188,7 +182,10 @@ node scripts/preview-panel.mjs  # 用真实注入的 CSS 渲染面板预览到 p
 
 - 元素详情依赖拾取器注入页面：`file://` 页面与部分受限站点（CSP 很严、跨域 iframe 内部）取不到。
 - 边框可能被页面自己的 `!important` 锁住，这种情况会提示「这一处的边框被页面样式锁住了」。
-- 商店的自动准入要求 files/network 权限信号全为 false，本插件必然触发，因此只能走人工准入。
+
+## 版本记录
+
+各版本的变化与时间线见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 许可证
 
