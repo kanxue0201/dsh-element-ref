@@ -1,3 +1,19 @@
+## 0.10.0 — 2026-11-29
+
+### 安全：所有本地路由改成「先准入、再处理」
+
+- `/element-ref/*` 这十几条路由此前对任何能连到 `127.0.0.1:<port>` 的进程开放：你在浏览器里随手打开的网页也能往 `/element-ref/collect` 写一行，而模型随后会把它当作你选中的元素读进对话。
+- 现在每条路由在注册处统一包一层围栏（`guarded`）：先问宿主的 `connection.requestRejection(req)`（与 `dsh-host-open-in-app` 同一做法），右栏窗口带界面登录凭据、同源 → 放行；跨站页面、伪造 `Origin`、非回环 `Host` → 401 / 403，处理函数根本看不到这个请求。
+- 宿主没有暴露 `connection` 服务时（旧版本或非桌面宿主）退到本地围栏：`Host` 必须是回环地址、`Sec-Fetch-Site` 不能是 `cross-site`、`Origin` 必须与请求自身的源一致。
+- 被拒的 `<script src>` 请求拿到一段提示脚本（右下角黑底提示「只能在右栏浏览器里使用」），而不是 JSON，浏览器控制台不会多一条解析错误。
+- 代价：退掉了「在别的浏览器里手动 `<script src="…/element-ref/picker.js">`」这种用法——那条路本来就没有界面凭据。
+- `GET /element-ref/debug` 的 beacon 现在也记 `stage: "refused"`（哪条路由、被哪种判定拒绝）。
+
+### 版本
+
+- `0.9.1` → `0.10.0`；页面脚本协议 `90` → `91`（`PICKER_API` 与 `picker.js` 上报的 `version` 一起抬）。
+- `scripts/smoke-server.mjs` 补了 7 条围栏用例：非回环 `Host`、外来 `Origin`、跨站 fetch、跨站 script 请求、预检、debug 记录、宿主服务在场时的 401 与放行。
+
 ## 0.9.1 — 2026-11-12
 
 ### 新增：`scripts/apply-edit.mjs`（改文件的安全通道）

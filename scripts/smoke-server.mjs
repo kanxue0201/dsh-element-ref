@@ -4,14 +4,28 @@
  *
  *   node scripts/smoke-server.mjs
  */
-import { createServer } from 'node:http'
+import { createServer, request } from 'node:http'
 import { apply, inject, name } from '../lib/index.js'
 
 const routes = new Map()
 const effects = []
 const tools = new Map()
 
+// The host exposes `connection` (where the interface logs in). This harness toggles it so both
+// fences can be exercised: the composition's own rejection when it exists, and the header fence
+// that keeps a plugin working on a host which does not expose one.
+let connectionOn = false
+let connectionSays
+const connection = {
+  requestRejection() {
+    return connectionSays
+  },
+}
+
 const ctx = {
+  get(key) {
+    return key === 'connection' && connectionOn ? connection : undefined
+  },
   effect(factory, label) {
     const dispose = factory()
     effects.push({ label, dispose })
@@ -310,6 +324,54 @@ check(
   'the tool still answers for a draft the user just sent',
   draftDetails.text.slice(0, 200),
 )
+
+// --- who may call a route at all ---------------------------------------------------------
+// The routes write rows the model reads, so a web page the user happens to have open must not be
+// able to use them. These probes go through raw `http` because `fetch` refuses a spoofed Host.
+const probe = (path, options = {}) => new Promise((resolve) => {
+  const req = request(`${base}${path}`, { method: options.method ?? 'GET', headers: options.headers ?? {} }, (res) => {
+    let body = ''
+    res.setEncoding('utf8')
+    res.on('data', (chunk) => { body += chunk })
+    res.on('end', () => resolve({ status: res.statusCode, body }))
+  })
+  req.on('error', (error) => resolve({ status: 0, body: String(error) }))
+  req.end()
+})
+
+const foreignHost = await probe('/element-ref/items', { headers: { host: 'evil.example' } })
+check(foreignHost.status === 403, 'a non-loopback Host is refused', String(foreignHost.status))
+const foreignOrigin = await probe('/element-ref/items', { headers: { origin: 'https://example.com' } })
+check(foreignOrigin.status === 403, 'a foreign Origin is refused', String(foreignOrigin.status))
+const crossSite = await probe('/element-ref/items', { headers: { 'sec-fetch-site': 'cross-site' } })
+check(crossSite.status === 403, 'a cross-site fetch is refused', String(crossSite.status))
+const crossScript = await probe('/element-ref/picker.js', {
+  headers: { 'sec-fetch-site': 'cross-site', 'sec-fetch-dest': 'script' },
+})
+check(
+  crossScript.status === 403 && crossScript.body.includes('右栏浏览器') && !crossScript.body.trimStart().startsWith('{'),
+  'a cross-site <script src> gets an explanation, not the picker',
+  crossScript.body.slice(0, 120),
+)
+const preflight = await probe('/element-ref/items', { method: 'OPTIONS' })
+check(preflight.status === 204, 'a preflight is answered without touching a handler', String(preflight.status))
+const refusedDebug = await (await fetch(`${base}/element-ref/debug`)).json()
+check(
+  refusedDebug.beacons.some((entry) => entry.stage === 'refused'),
+  'the debug log records a refusal',
+  JSON.stringify(refusedDebug.beacons.slice(-2)),
+)
+
+// With the host service present it decides alone: the panel carries its login cookie, a page that
+// just happens to run on this machine does not.
+connectionOn = true
+connectionSays = 401
+const anonymous = await probe('/element-ref/items')
+check(anonymous.status === 401, 'the host rejection is applied when it exists', String(anonymous.status))
+connectionSays = undefined
+const trusted = await probe('/element-ref/items')
+check(trusted.status === 200, 'the host service admits the interface', String(trusted.status))
+connectionOn = false
 
 const missing = await fetch(`${base}/element-ref/nothing`)
 check(missing.status === 404, 'unknown path stays unhandled', missing.status)

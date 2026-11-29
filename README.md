@@ -100,7 +100,7 @@ node scripts/install-into-profile.mjs
 ## 权限与数据边界
 
 - **files**：仅在选中 `img / svg / canvas` 时把元素截图写入 `<系统临时目录>/dsh-element-ref-shots/*.png`，不上传、不写工作区。
-- **network**：仅在 `127.0.0.1` 上开 HTTP 路由供右栏与页面脚本通信；访问模型走你在设置里配的接口。
+- **network**：HTTP 路由只开在 `127.0.0.1`，且每个请求先过宿主准入：右栏窗口带界面登录凭据、同源，能通过；别的网页（跨站、伪造 `Origin`、非回环 `Host`）一律 401/403，拿不到任何一行数据。访问模型走你在设置里配的接口。
 - **页面数据**：HTML 快照、选择器、样式只在你按发送时进入对话，不落盘。
 - **卸载**：删掉 profile 的 `dependencies` 与 `dsh.profile.bundles` 条目即可，不留全局状态。
 
@@ -109,16 +109,16 @@ node scripts/install-into-profile.mjs
 - DSH `>= 0.2.0-rc.2`（桌面版实测 0.2.2-rc.1）
 - Node.js `>= 20`
 - 元素拾取跑在 DSH 内置浏览器的 webview 里，不需要另外装 Chrome 扩展
-- 外部浏览器可手动加载 `GET /element-ref/picker.js`（host 按当前 GUI 地址生成），跨源可用
+- 元素拾取只从右栏浏览器注入；`GET /element-ref/picker.js` 不对外部浏览器的 `<script src>` 开放——那里的请求没有界面凭据，宿主会拒绝（脚本请求会收到一句提示而不是代码）
 
 ## 实现说明
 
 - **界面半**（`lib/client.js`）：一个 cordis 插件，注册地址行按钮、对话框里的 chip 条与发送桥、`conversation.user.text.node` 插槽里的卡片渲染，以及自己的 user-text 规则（消息里的 `@[标签](dsh-element:N)` 线标记会被渲染成编号卡片）。
-- **宿主半**（`lib/index.js`）：注册 `element_ref_details` 工具与一组本地 HTTP 路由：
+- **宿主半**（`lib/index.js`）：注册 `element_ref_details` 工具与一组本地 HTTP 路由；所有路由在注册处统一包一层准入（先 `connection.requestRejection`，没有该服务时按 `Host` / `Origin` / `Sec-Fetch-Site` 兜底），处理函数看不到未通过的请求：
 
   | 路由 | 用途 |
   | --- | --- |
-  | `GET /element-ref/picker.js` | 页面拾取脚本（按当前 GUI 地址生成） |
+  | `GET /element-ref/picker.js` | 页面拾取脚本（按当前 GUI 地址生成；只发给界面自身窗口） |
   | `POST /element-ref/collect` | 页面上报一次标注 |
   | `POST /element-ref/draft` | 实时草稿（实时同步到右栏） |
   | `GET /element-ref/items` | 右栏与 chip 条轮询 |
