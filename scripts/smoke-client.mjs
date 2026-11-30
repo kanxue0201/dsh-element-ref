@@ -331,6 +331,10 @@ const clientSource = source
 check(clientSource.includes('function ownsSession'), 'chips know their owning conversation')
 check(clientSource.includes('function visibleItems(sessionId)'), 'the chip list is scoped by conversation')
 check(clientSource.includes('visibleItems(visibleSessionId())'), 'the row and the send button read the live conversation')
+// The button belongs to React: a `disabled` written from here survives every re-render that
+// keeps the prop false, so the composer stays dead until a reload (0.10.1 regression).
+check(!/\.disabled\s*=\s*true/.test(clientSource), 'the send gate never disables the app owned button')
+check(clientSource.includes('composerEditable(onScreenCard())'), 'the draft is read from the card on screen')
 check(clientSource.includes('if (owner && !entry.body.session) entry.body.session = owner'), 'a pick reports the conversation it happened in')
 check(clientSource.includes('SHARED_ROOT.inputs'), 'the composer registry survives a hot update')
 check(clientSource.includes('inputs.get(sessionId) !== actions) inputs.set(sessionId, actions)'), 'a mounted seat registers its composer on render')
