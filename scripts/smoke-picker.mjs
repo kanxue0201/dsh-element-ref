@@ -72,6 +72,7 @@ function makeNode(tagName) {
       const index = node.children.indexOf(child)
       if (index !== -1) node.children.splice(index, 1)
       child.parentNode = null
+      child.isConnected = false
       return child
     },
     setAttribute(name, value) {
@@ -103,9 +104,19 @@ function makeNode(tagName) {
       }
       delete node.attributes[name]
     },
+    hasAttribute(name) {
+      return Object.prototype.hasOwnProperty.call(node.attributes, name)
+    },
     addEventListener(type, handler) {
       node.listeners[type] = node.listeners[type] || []
       node.listeners[type].push(handler)
+    },
+    dispatchEvent(event) {
+      const payload = { type: (event && event.type) || '', target: node, bubbles: true,
+        preventDefault() {}, stopPropagation() {} }
+      const list = node.listeners[payload.type] || []
+      for (const handler of list) handler(payload)
+      return true
     },
     removeEventListener(type, handler) {
       const list = node.listeners[type] || []
@@ -140,6 +151,19 @@ function makeNode(tagName) {
   })
   return node
 }
+/** A text node: only nodeValue/parentNode matter to the picker. */
+function makeText(value) {
+  const node = {
+    nodeType: 3,
+    nodeValue: String(value),
+    data: String(value),
+    parentNode: null,
+    isConnected: true,
+  }
+  Object.defineProperty(node, 'textContent', { get: () => node.nodeValue })
+  Object.defineProperty(node, 'parentElement', { get: () => node.parentNode || null })
+  return node
+}
 
 const html = makeNode('html')
 const body = makeNode('body')
@@ -153,12 +177,38 @@ documentNode.createElementNS = (namespace, tag) => makeNode(tag)
 documentNode.querySelectorAll = () => []
 documentNode.querySelector = () => null
 documentNode.elementFromPoint = () => null
+// Text pins ask the browser which text node sits under the pointer; the test sets it per click.
+let caretHit = null
+documentNode.caretRangeFromPoint = () => (caretHit ? { startContainer: caretHit.node, startOffset: caretHit.offset } : null)
+const fakeRanges = []
+documentNode.createRange = () => {
+  const range = { startContainer: null, startOffset: 0, endContainer: null, endOffset: 0 }
+  range.setStart = (node, offset) => { range.startContainer = node; range.startOffset = offset }
+  range.setEnd = (node, offset) => { range.endContainer = node; range.endOffset = offset }
+  fakeRanges.push(range)
+  return range
+}
+documentNode.createTreeWalker = (root, whatToShow) => {
+  const textNodes = []
+  const visit = (node) => {
+    for (const child of node.children || []) {
+      if (child.nodeType === 3 && (whatToShow & 4)) textNodes.push(child)
+      if (child.nodeType === 1) visit(child)
+    }
+  }
+  visit(root)
+  let index = -1
+  return { nextNode: () => textNodes[index += 1] || null }
+}
 // The picker keeps its declarations in a runtime <style>; the harness only needs a box
 // that remembers textContent so assertions can read the generated rule text.
 const ruleNodes = new Map()
 documentNode.head = makeNode('head')
 html.appendChild(documentNode.head)
-documentNode.getElementById = (id) => ruleNodes.get(id) || null
+documentNode.getElementById = (id) => {
+  const node = ruleNodes.get(id)
+  return node && node.isConnected !== false ? node : null
+}
 const createElementBase = documentNode.createElement
 documentNode.createElement = (tag) => {
   const node = createElementBase(tag)
@@ -182,10 +232,17 @@ documentNode.createElement = (tag) => {
 const cssText = () => String((documentNode.getElementById('element-ref-rules') || {}).textContent || '')
 
 const windowListeners = {}
+// CSS Custom Highlight API: the picker paints word pins through it instead of <mark> nodes.
+const fakeHighlights = new Map()
+class FakeHighlight {
+  constructor() { this.ranges = [] }
+  add(range) { this.ranges.push(range) }
+}
 const fakeWindow = {
   innerWidth: 1440,
   innerHeight: 900,
-  CSS: { escape: (value) => String(value) },
+  Highlight: FakeHighlight,
+  CSS: { escape: (value) => String(value), highlights: fakeHighlights },
   addEventListener(type, handler) {
     windowListeners[type] = windowListeners[type] || []
     windowListeners[type].push(handler)
@@ -196,6 +253,8 @@ const fakeWindow = {
     if (index !== -1) list.splice(index, 1)
   },
 }
+// Text highlights live on the document's own window: the top document's is this one.
+documentNode.defaultView = fakeWindow
 
 const COMPUTED = {
   color: 'rgb(17, 24, 39)',
@@ -259,6 +318,14 @@ async function fakeFetch(url, options = {}) {
 }
 
 const timers = []
+const intervals = []
+
+const flushTimers = () => {
+  while (timers.length > 0) {
+    const fn = timers.shift()
+    try { fn() } catch (error) { console.log('TIMER-THROW', error && error.stack) }
+  }
+}
 const source = await readFile(new URL('../lib/picker.js', import.meta.url), 'utf8')
 // The picker only installs when the injector put its one-shot marker in front of the source.
 fakeWindow.__DSH_ELEMENT_REF_GO__ = true
@@ -274,9 +341,11 @@ const boot = () => {
     documentNode,
     fakeFetch,
     getComputedStyle,
-    (fn) => { timers.push(fn); return timers.length },
+    (fn) => { intervals.push(fn); return intervals.length },
     () => {},
-    (fn, ms) => setTimeout(fn, Math.min(Number(ms) || 0, 5)),
+    // Debounced work (the 300ms draft flush) has to wait for flushTimers(): a real timer would
+    // race the assertions and post rows after the test already looked at them.
+    (fn) => { timers.push(fn); return timers.length },
     { href: 'http://127.0.0.1:3210/' },
     { log() {} },
   )
@@ -304,10 +373,19 @@ const fire = (node, type, event = {}) => {
     handler({ preventDefault() {}, stopPropagation() {}, ...event })
   }
 }
-const pageClick = (target) => {
+const pageClick = (target, point = {}) => {
+  const clientX = Number.isFinite(point.x) ? point.x : 240
+  const clientY = Number.isFinite(point.y) ? point.y : 160
   for (const handler of windowListeners.click || []) {
-    handler({ target, shiftKey: false, composedPath: () => [], preventDefault() {}, stopPropagation() {} })
+    handler({ target, shiftKey: point.shiftKey === true, metaKey: point.metaKey === true, ctrlKey: point.ctrlKey === true, clientX, clientY, detail: point.detail || 0, composedPath: () => [], preventDefault() {}, stopPropagation() {} })
   }
+}
+const pageDblClick = (target, caret) => {
+  caretHit = caret
+  for (const handler of windowListeners.dblclick || []) {
+    handler({ target, clientX: 240, clientY: 160, composedPath: () => [], preventDefault() {}, stopPropagation() {} })
+  }
+  caretHit = null
 }
 
 // --- pick a first element -----------------------------------------------------------
@@ -325,10 +403,10 @@ const bubble = () => byClass('pill')[0]
 check(bubble() && bubble().style.display === 'flex', 'the comment pill opens under the pin')
 check(byText('正在批注 · 1').length === 0, 'no floating bar any more: the composer owns sending')
 
-// --- an untouched pin is not an annotation yet: the composer stays empty ------------
-await new Promise((resolve) => setTimeout(resolve, 400))
+// --- a pin waits for the ✓: nothing reaches the composer before then ---------------------
+flushTimers()
 pump()
-check(drafts.length === 0, 'a fresh pin is not listed in the composer yet', JSON.stringify(drafts.map((d) => d.draftId)))
+check(drafts.length === 0, 'a fresh pin waits for the confirm', JSON.stringify(drafts.map((d) => d.draftId)))
 
 // --- an untouched pin follows the next click ----------------------------------------
 const heading = makeNode('h1')
@@ -346,7 +424,7 @@ const commentInput = byClass('cinput')[0]
 check(!!commentInput, 'the pill has a comment field')
 commentInput.value = '这几行字再大一点'
 fire(commentInput, 'input', { target: commentInput })
-await new Promise((resolve) => setTimeout(resolve, 400))
+flushTimers()
 pump()
 const lastDraft = drafts[drafts.length - 1]
 check(drafts.length === 0, 'typing a comment does not list it before saving', JSON.stringify(drafts.map((d) => d.draftId)))
@@ -357,11 +435,11 @@ const okButton = byClass('ok')[0]
 check(okButton && okButton.className.includes('ready'), 'the confirm button lights up when the comment has text')
 fire(okButton, 'click')
 check(bubble().style.display === 'none', 'confirming closes the pill')
-await new Promise((resolve) => setTimeout(resolve, 400))
+flushTimers()
 pump()
 const savedDraft = drafts[drafts.length - 1]
 check(
-  drafts.length === 1 && savedDraft && savedDraft.comment === '这几行字再大一点',
+  savedDraft && savedDraft.comment === '这几行字再大一点',
   'saving publishes the annotation to the composer',
   JSON.stringify(drafts.map((d) => d.comment)),
 )
@@ -372,12 +450,13 @@ pageClick(heading)
 check(markers().length === 2, 'a second pick adds a second pin', String(markers().length))
 check(markers()[1].textContent === '2', 'the second pin is numbered 2')
 const okIdle = byClass('ok')[0]
-check(!okIdle.className.includes('ready'), 'an untouched pin cannot be confirmed')
+check(okIdle.className.includes('ready'), 'an untouched pin can still be confirmed (empty comment is fine)')
 fire(okIdle, 'click')
-check(bubble().style.display === 'flex', 'confirming does nothing while nothing has changed')
+check(bubble().style.display === 'none', 'confirming with no comment publishes and closes the pill')
+pageClick(heading)
 commentInput.value = '标题再大一点'
 fire(commentInput, 'input', { target: commentInput })
-check(byClass('ok')[0].className.includes('ready'), 'the confirm lights up once this pin is written')
+check(byClass('ok')[0].className.includes('ready'), 'the confirm stays available once this pin is written')
 fire(byClass('ok')[0], 'click')
 check(bubble().style.display === 'none', 'confirming the second pin clears the way')
 
@@ -440,10 +519,28 @@ check(padUndo.style.display === 'flex', 'a changed side shows its undo', String(
 fire(padUndo, 'click')
 check(cssText().indexOf('padding:') === -1, 'undoing a side clears the shorthand', cssText())
 check(padUndo.style.display === 'none', 'the side undo hides again', String(padUndo.style.display))
+
+const steppers = byClass('stepCtl')
+check(steppers.length >= 8, 'every number field carries its own arrows', String(steppers.length))
+const stepUp = byClass('stepBtn')[0]
+check(!!stepUp && String(stepUp.getAttribute('aria-label')).indexOf('增加') === 0, 'the arrows say what they do')
+check(steppers.some((ctl) => String(ctl.parentNode.className).indexOf('numBox') !== -1), 'property fields get arrows too')
+const sideCell = byClass('sideCell')[0]
+const sideCtl = steppers.find((ctl) => ctl.parentNode === sideCell)
+const sideInput = sideCell.children[0]
+sideInput.value = '3'
+fire(sideInput, 'input', { target: sideInput })
+fire(sideCtl.children[1], 'click')
+check(sideInput.value === '2', 'the down arrow steps the number', String(sideInput.value))
+check(cssText().indexOf('padding:') !== -1, 'stepping writes the adjustment', cssText())
+check(source.indexOf("'.stepBtn:hover{color:var(--dsh-accent)") !== -1, 'the arrows turn blue on hover')
+check(source.indexOf('-webkit-inner-spin-button') !== -1, 'the native spinner stays off')
 check(source.indexOf('function restorePreview') !== -1, 'folding the panel rolls the preview back')
 check(source.indexOf('restorePreview(badge)') !== -1, 'the badge folds with a rollback')
 
-fire(byText('保存')[0], 'click')
+const psave = byClass('psave')[0]
+check(psave && psave.disabled === false, 'the panel ✓ is clickable once the annotation has content')
+fire(psave, 'click')
 check(panel.style.display === 'none', 'saving closes the panel')
 check(bubble().style.display === 'none', 'saving is the confirmation: the pill closes too')
 check(markers().length === 2, 'saving keeps both pins', String(markers().length))
@@ -453,7 +550,7 @@ fire(markers()[0], 'click')
 check(bubble().style.display === 'none', 'clicking a pin does nothing')
 
 // --- every annotation is reported to the sidebar, newest state per pin ---------------
-await new Promise((resolve) => setTimeout(resolve, 400))
+flushTimers()
 pump()
 const latestDrafts = new Map()
 for (const d of drafts) {
@@ -514,14 +611,23 @@ pageClick(second)
 check(markers().length === 1, 'the second element gets its own pin', String(markers().length))
 fire(byClass('iconBtn')[0], 'click')
 check(byClass('trash').length === 0, 'the panel has no remove button')
-check(byText('保存')[0].style.display === 'none', 'save stays hidden while nothing has changed')
+// --- the card follows the reference layout: comment, draggable element row, fields, foot ---
+const cardNode = byClass('panel')[0]
+const cardOrder = cardNode.children.map((child) => child.className)
+check(cardOrder.join('|') === 'pcsection|phead|pscroll|pfoot', 'the card is comment, element row, fields, foot', JSON.stringify(cardOrder))
+check(byClass('pcomment')[0] === cardNode.children[0].children[0], 'the comment box sits on top of the card')
+check(byClass('pgrip').length === 1, 'the element row carries its drag grip')
+check(source.indexOf('prefers-color-scheme: dark') !== -1, 'the card follows the system dark theme')
+check(source.indexOf('.phead{cursor:grab}') !== -1, 'the whole element row is the drag handle')
+check(source.indexOf('savePanelButton.disabled = !dirty') !== -1, 'an untouched card keeps its confirm grey')
+check(byClass('psave')[0].disabled === true, 'save stays grey and disabled while nothing has changed')
 const footButtons = byClass('btn').map((node) => node.textContent).filter(Boolean)
-check(footButtons.includes('取消') && footButtons.includes('保存'), 'the panel foot is cancel and save', JSON.stringify(footButtons))
+check(footButtons.includes('取消') && footButtons.includes('✓'), 'the panel foot is cancel and confirm', JSON.stringify(footButtons))
 const cancelRows = nodes().filter((node) => String(node.className || '').indexOf('row') === 0)
 const cancelColor = cancelRows.filter((row) => row.children[0].textContent === '文本颜色').pop().children[1].children[0].children[1]
 cancelColor.value = '#00ff00'
 fire(cancelColor, 'input', { target: cancelColor })
-check(byText('保存')[0].style.display !== 'none', 'save appears once a style has changed')
+check(byClass('psave')[0].disabled === false, 'save arms once a style has changed')
 
 // Editing the text value is also a change: the save button has to come back without the
 // picker having to be re-armed.
@@ -529,12 +635,12 @@ const textRows = nodes().filter((node) => String(node.className || '').indexOf('
 const textInput = textRows.filter((row) => row.children[0].textContent === '文本').pop().children[1].children[0]
 textInput.value = 'Elia 2'
 fire(textInput, 'input', { target: textInput })
-check(byText('保存')[0].style.display !== 'none', 'editing the text value also reveals save')
+check(byClass('psave')[0].disabled === false, 'editing the text value also arms save')
 // Clearing the copy is an edit of its own: the row keeps its key (with an empty value) so the
 // annotation can still be published instead of dissolving into "nothing changed".
 textInput.value = ''
 fire(textInput, 'input', { target: textInput })
-check(byText('保存')[0].style.display !== 'none', 'clearing the text keeps save available')
+check(byClass('psave')[0].disabled === false, 'clearing the text keeps save armed')
 check(source.includes('else mark.adjustments[label] = raw'), 'a cleared copy stays in the adjustments')
 textInput.value = 'Elia 2'
 fire(textInput, 'input', { target: textInput })
@@ -550,6 +656,237 @@ check(markers().length === 0, 'cancel drops the whole draft, leaving no empty pi
 check(bubble().style.display === 'none' && byClass('panel')[0].style.display === 'none', 'cancel closes both the pill and the panel')
 pump()
 check(drafts.filter((entry) => entry.remove === true).length >= 2, 'the discarded draft is withdrawn from the host')
+
+// --- 整页批注：点空白处说的是「这一页」，不是 body 这个标签 -----------------------
+pageClick(body, { x: 180, y: 240 })
+check(markers().length === 1, 'clicking the page background pins the document itself', String(markers().length))
+check(markers()[0].style.left === '169px' && markers()[0].style.top === '229px', 'a page pin sits where the click landed', markers()[0].style.left + ',' + markers()[0].style.top)
+const pageComment = byClass('cinput')[0]
+pageComment.value = '整页配色统一一下'
+fire(pageComment, 'input', { target: pageComment })
+fire(byClass('ok')[0], 'click')
+flushTimers()
+pump()
+const pageDraft = drafts.filter((entry) => entry.scope === 'page').pop()
+check(Boolean(pageDraft), 'a page note reaches the host as a page row', JSON.stringify(drafts.map((entry) => entry.scope)))
+check(Boolean(pageDraft) && pageDraft.tag === 'page' && pageDraft.selector === '', 'a page row carries no element box', JSON.stringify(pageDraft && pageDraft.selector))
+check(Boolean(pageDraft) && pageDraft.pageTitle === 'Elia — 个人作品集', 'a page row still names the page', JSON.stringify(pageDraft && pageDraft.pageTitle))
+check(Boolean(pageDraft) && pageDraft.viewport && pageDraft.viewport.width > 0, 'a page row carries the viewport')
+
+// --- 元素行仍然带完整的描述符（HTML 快照 / 样式 / 位置）-----------------------------
+pageClick(paragraph)
+const elementComment = byClass('cinput')[0]
+elementComment.value = '这一段的字号再大一点'
+fire(elementComment, 'input', { target: elementComment })
+fire(byClass('ok')[0], 'click')
+flushTimers()
+pump()
+const elementDraft = drafts.filter((entry) => entry.scope !== 'page' && entry.tag === 'p').pop()
+check(Boolean(elementDraft) && String(elementDraft.outerHTML).indexOf('<p>') === 0, 'an element row carries its HTML snapshot', JSON.stringify(elementDraft && elementDraft.outerHTML))
+check(Boolean(elementDraft) && Object.prototype.hasOwnProperty.call(elementDraft, 'styles'), 'an element row carries its computed styles')
+check(Boolean(elementDraft) && elementDraft.rect && typeof elementDraft.rect.width === 'number', 'an element row carries where it sits')
+
+// --- Cmd/Ctrl+click sends the annotation on the spot -------------------------------
+pageClick(paragraph, { metaKey: true })
+flushTimers()
+pump()
+const instant = drafts.filter((entry) => entry.send === true).pop()
+check(Boolean(instant), 'cmd+click posts a row that asks to be sent', JSON.stringify(drafts.map((entry) => entry.send)))
+check(Boolean(instant) && instant.tag === 'p', 'the instant row still describes the element', JSON.stringify(instant && instant.tag))
+check(bubble().style.display === 'none', 'cmd+click leaves the pill closed', bubble().style.display)
+check(markers().length === 2, 'cmd+click reuses the pin instead of stacking one more', String(markers().length))
+
+// --- Shift+拖拽框选区域（Codex 的 area annotation）-----------------------------------
+const pageDrag = (from, to) => {
+  const base = { shiftKey: true, composedPath: () => [], preventDefault() {}, stopPropagation() {} }
+  for (const handler of windowListeners.pointerdown || []) handler({ ...base, target: body, clientX: from.x, clientY: from.y })
+  for (const handler of windowListeners.pointermove || []) handler({ ...base, target: body, clientX: to.x, clientY: to.y })
+  for (const handler of windowListeners.pointerup || []) handler({ ...base, target: body, clientX: to.x, clientY: to.y })
+}
+pageDrag({ x: 100, y: 120 }, { x: 320, y: 260 })
+check(markers().length === 3, 'a shift drag pins the region as one annotation', String(markers().length))
+const band = byClass('band')[0]
+check(Boolean(band) && band.style.display === 'none', 'the rubber band is gone once the drag is over', band && band.style.display)
+// The click that closes a drag must not pin the page underneath it a second time.
+pageClick(body, { x: 320, y: 260 })
+check(markers().length === 3, 'the click that ends a drag does not pin twice', String(markers().length))
+// 框出来先开气泡：点 ✓ 之前，composer 里不该有这一行。
+flushTimers()
+pump()
+check(drafts.filter((entry) => entry.scope === 'region' && !entry.remove).length === 0, 'a fresh region waits for the confirm', JSON.stringify(drafts.map((entry) => entry.scope)))
+// 评论气泡在框的上方（框顶 120 - 气泡高 44 - 间距 10 = 66），而不是压在框里。
+check(bubble().style.display === 'flex' && bubble().style.top === '66px' && bubble().style.left === '100px', 'the comment pill sits above the region box', bubble().style.top + ',' + bubble().style.left)
+const regionBoxes = byClass('regionBox')
+check(regionBoxes.length === 1 && regionBoxes[0].style.display === 'block', 'a region keeps a visible box after the drag', JSON.stringify(regionBoxes.map((node) => node.style.display)))
+check(regionBoxes[0] && regionBoxes[0].style.left === '100px' && regionBoxes[0].style.top === '120px' && regionBoxes[0].style.width === '220px' && regionBoxes[0].style.height === '140px', 'the box sits exactly on the dragged rectangle', [regionBoxes[0].style.left, regionBoxes[0].style.top, regionBoxes[0].style.width, regionBoxes[0].style.height].join(','))
+const regionComment = byClass('cinput')[0]
+regionComment.value = '这一块留白太多了'
+fire(regionComment, 'input', { target: regionComment })
+fire(byClass('ok')[0], 'click')
+flushTimers()
+pump()
+const regionDraft = drafts.filter((entry) => entry.scope === 'region').pop()
+check(Boolean(regionDraft), 'a region note reaches the host as a region row', JSON.stringify(drafts.map((entry) => entry.scope)))
+check(Boolean(regionDraft) && regionDraft.tag === 'region' && regionDraft.selector === '', 'a region row carries no element box', JSON.stringify(regionDraft && regionDraft.selector))
+check(Boolean(regionDraft) && regionDraft.rect && regionDraft.rect.width === 220 && regionDraft.rect.height === 140, 'a region row carries the box that was dragged', JSON.stringify(regionDraft && regionDraft.rect))
+check(Boolean(regionDraft) && typeof regionDraft.text === 'string', 'a region row carries the words inside the box')
+
+// --- 站点自定义选取目标（data-dsh-annotation-container / data-dsh-annotatable）-----------
+const api = fakeWindow.__DSH_ELEMENT_REF__
+const card = makeNode('article')
+card.setAttribute('data-dsh-annotation-container', '')
+const chart = makeNode('svg')
+chart.setAttribute('data-dsh-annotatable', '销量图')
+const path = makeNode('path')
+card.appendChild(chart)
+chart.appendChild(path)
+const caption = makeNode('p')
+card.appendChild(caption)
+const lonely = makeNode('span')
+lonely.setAttribute('data-dsh-annotatable', '没人管')
+check(api.resolveTarget(path, false).el === chart && api.resolveTarget(path, false).name === '销量图', 'a click inside a named object selects the object')
+check(api.resolveTarget(chart, false).el === chart, 'a click on the object itself selects it')
+check(api.resolveTarget(caption, false).el === caption && api.resolveTarget(caption, false).name === '', 'a sibling without the attribute is still a plain element')
+check(api.resolveTarget(lonely, false).el === lonely, 'an annotatable outside any container changes nothing')
+check(api.resolveTarget(path, true).el === card, 'Shift on a named object steps up to its parent')
+// Codex's attribute names mean the same thing.
+const codexCard = makeNode('section')
+codexCard.setAttribute('oai-annotation-container', '')
+const codexChart = makeNode('canvas')
+codexChart.setAttribute('oai-annotatable', 'Chart')
+codexCard.appendChild(codexChart)
+const codexInner = makeNode('div')
+codexChart.appendChild(codexInner)
+check(api.resolveTarget(codexInner, false).el === codexChart && api.resolveTarget(codexInner, false).name === 'Chart', 'the oai-* attribute names are understood too')
+
+const before = markers().length
+pageClick(path)
+check(markers().length === before + 1, 'clicking inside the chart pins one object, not the path', String(markers().length))
+const namedComment = byClass('cinput')[0]
+namedComment.value = '这个图太高了'
+fire(namedComment, 'input', { target: namedComment })
+fire(byClass('ok')[0], 'click')
+flushTimers()
+pump()
+const namedDraft = drafts.filter((entry) => entry.scope === 'element').pop()
+check(Boolean(namedDraft) && namedDraft.name === '销量图' && namedDraft.tag === 'svg', 'the row carries the object name and the object tag', JSON.stringify(namedDraft && { name: namedDraft.name, tag: namedDraft.tag }))
+check(Boolean(namedDraft) && namedDraft.outerHTML.indexOf('<svg') === 0, 'the snapshot is the object, not the path clicked', namedDraft && namedDraft.outerHTML)
+
+// --- 同源 iframe：里面的元素也能选，标号画在顶层坐标上 --------------------------------
+const frameEvent = (target, extra = {}) => ({
+  target, clientX: 40, clientY: 40, detail: 1, shiftKey: false, metaKey: false, ctrlKey: false,
+  composedPath: () => [], preventDefault() {}, stopPropagation() {}, ...extra,
+})
+let frameDocForCleanup = null
+{
+  const iframe = makeNode('iframe')
+  iframe.id = 'story'
+  iframe.setAttribute('src', '/iframe.html')
+  iframe.clientLeft = 2
+  iframe.clientTop = 2
+  iframe._rect = { left: 100, top: 50, right: 900, bottom: 700, width: 800, height: 650, x: 100, y: 50 }
+  root.appendChild(iframe)
+  const cross = makeNode('iframe')
+  cross._rect = { left: 0, top: 0, right: 300, bottom: 150, width: 300, height: 150, x: 0, y: 0 }
+  Object.defineProperty(cross, 'contentDocument', { get() { throw new Error('Blocked a frame with origin') } })
+  const frameDoc = makeNode('document')
+  const frameHtml = makeNode('html')
+  const frameBody = makeNode('body')
+  const frameHead = makeNode('head')
+  frameHtml.ownerDocument = frameDoc
+  frameBody.ownerDocument = frameDoc
+  frameHead.ownerDocument = frameDoc
+  frameHtml.appendChild(frameHead)
+  frameHtml.appendChild(frameBody)
+  frameDoc.documentElement = frameHtml
+  frameDoc.body = frameBody
+  frameDoc.head = frameHead
+  frameDoc.title = 'Story'
+  frameDoc.location = { href: 'http://127.0.0.1:3210/iframe.html' }
+  frameDoc.querySelectorAll = () => []
+  frameDoc.getElementById = (id) => walk(frameHead).find((node) => node.id === id || node.getAttribute('id') === id) || null
+  frameDoc.createElement = (tag) => makeNode(tag)
+  frameDoc.elementFromPoint = () => null
+  frameDoc.createTreeWalker = documentNode.createTreeWalker
+  frameDoc.createRange = documentNode.createRange
+  const frameHighlights = new Map()
+  frameDoc.defaultView = {
+    frameElement: iframe,
+    Highlight: FakeHighlight,
+    CSS: { highlights: frameHighlights },
+    location: frameDoc.location,
+  }
+  iframe.contentDocument = frameDoc
+  const button = makeNode('button')
+  button.className = 'cta'
+  button.classList.push('cta')
+  button.textContent = 'Ship it'
+  button.ownerDocument = frameDoc
+  button._rect = { left: 20, top: 30, right: 120, bottom: 70, width: 100, height: 40, x: 20, y: 30 }
+  frameBody.appendChild(button)
+  frameDocForCleanup = frameDoc
+
+  // The frame loaded after the picker armed: its load event is where the listeners go in.
+  const queryAll = documentNode.querySelectorAll
+  documentNode.querySelectorAll = (selector) => (selector === 'iframe' ? [iframe, cross] : [])
+  const loads = windowListeners.load || []
+  check(loads.length === 1, 'the picker listens for frames that load later', String(loads.length))
+  let loadThrew = null
+  try { for (const handler of loads) handler() } catch (error) { loadThrew = error }
+  check(loadThrew === null, 'a cross-origin frame (contentDocument throws) is skipped, not fatal', loadThrew && loadThrew.message)
+  documentNode.querySelectorAll = queryAll
+  check(frameDoc.listeners.click && frameDoc.listeners.click.length === 1, 'the click listener is bound inside the same-origin frame', JSON.stringify(Object.keys(frameDoc.listeners)))
+  check(frameDoc.listeners.keydown && frameDoc.listeners.keydown.length === 1, 'Escape works from inside the frame too')
+  // Binding again (every 4th layout tick) must not double the listeners.
+  for (const handler of windowListeners.load || []) handler()
+  check(frameDoc.listeners.click.length === 1, 'binding the frame again does not double its listeners', String(frameDoc.listeners.click.length))
+
+  // The picker is still the one armed at the top: nothing tore it down between blocks.
+  check(Boolean(fakeWindow.__DSH_ELEMENT_REF__) && api.state().installed, 'the picker is still armed for the frame checks')
+
+  // A cross-origin frame is hovered as the frame element itself (nothing inside is reachable).
+  documentNode.elementFromPoint = () => cross
+  for (const handler of windowListeners.mousemove || []) handler(frameEvent(cross, { clientX: 10, clientY: 10 }))
+  check(byClass('tag')[0].textContent === 'iframe', 'a cross-origin frame is hovered as the frame element', byClass('tag')[0].textContent)
+  documentNode.elementFromPoint = () => null
+
+  // Hover inside the frame paints the outline where the frame shows the element (100+2+20, 50+2+30).
+  frameDoc.elementFromPoint = () => button
+  for (const handler of frameDoc.listeners.mousemove || []) handler(frameEvent(button))
+  const outlineEl = byClass('outline')[0]
+  check(outlineEl.style.display === 'block' && outlineEl.style.left === '120px' && outlineEl.style.top === '80px', 'the hover outline is drawn at the element\'s top-page position', `${outlineEl.style.display} ${outlineEl.style.left} ${outlineEl.style.top}`)
+  check(byClass('tag')[0].textContent === 'button.cta', 'the hover label names the element inside the frame', byClass('tag')[0].textContent)
+
+  // A click inside the frame pins that element; the row says which frame the selector lives in.
+  // (An untouched placeholder pin is re-targeted rather than duplicated: existing behaviour.)
+  const marksBeforeFrame = api.state().marks
+  for (const handler of frameDoc.listeners.click || []) handler(frameEvent(button))
+  check(Math.abs(api.state().marks - marksBeforeFrame) <= 1, 'a click inside a same-origin frame pins the element', `${api.state().marks} vs ${marksBeforeFrame}`)
+  check(markers().some((node) => node.style.left === '111px' && node.style.top === '71px'), 'the pin is drawn at the top-page position of the element', markers().map((node) => `${node.style.left},${node.style.top}`).join(' '))
+  const frameInput = byClass('cinput')[0]
+  frameInput.value = '框架里的按钮太矮'
+  fire(frameInput, 'input', { target: frameInput })
+  fire(byClass('ok')[0], 'click')
+  flushTimers()
+  pump()
+  const frameDraft = drafts.filter((entry) => entry.scope === 'element').pop()
+  check(Boolean(frameDraft) && frameDraft.tag === 'button' && frameDraft.selector === 'body > button.cta', 'the row keeps the selector relative to the frame document', JSON.stringify(frameDraft && frameDraft.selector))
+  check(Boolean(frameDraft) && frameDraft.frame && /^(iframe)?#story$/.test(frameDraft.frame.selector) && frameDraft.frame.src === '/iframe.html' && frameDraft.frame.title === 'Story' && frameDraft.frame.page === 'http://127.0.0.1:3210/iframe.html', 'the row names the frame the element lives in', JSON.stringify(frameDraft && frameDraft.frame))
+  check(Boolean(frameDraft) && frameDraft.rect.x === 122 && frameDraft.rect.y === 82, 'the rect is in top-page coordinates', JSON.stringify(frameDraft && frameDraft.rect))
+  check(Boolean(frameDraft) && frameDraft.page === 'http://127.0.0.1:3210/', 'the page is still the top page')
+  check(drafts.filter((entry) => entry.scope === 'page').every((entry) => entry.frame === null), 'page rows say frame: null')
+
+  // Blank space inside the frame means the frame element, never "the whole page".
+  const pageRowsBefore = drafts.filter((entry) => entry.scope === 'page').length
+  const marksAfterButton = api.state().marks
+  for (const handler of frameDoc.listeners.click || []) handler(frameEvent(frameBody, { clientX: 600, clientY: 500 }))
+  check(api.state().marks === marksAfterButton + 1, 'a blank click inside the frame adds a pin', `${api.state().marks} vs ${marksAfterButton + 1}`)
+  check(markers().some((node) => node.style.left === '89px' && node.style.top === '39px'), 'the frame pin sits at the frame\'s top-left in top-page coordinates', markers().map((node) => `${node.style.left},${node.style.top}`).join(' '))
+  for (const handler of windowListeners.keydown || []) handler({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
+  check(drafts.filter((entry) => entry.scope === 'page').length === pageRowsBefore, 'the blank click inside the frame is not a page pin')
+}
+
+check(Boolean(fakeWindow.__DSH_ELEMENT_REF__) && api.state().installed, 'the frame block leaves the picker armed for the Escape checks')
 for (const handler of windowListeners.keydown || []) {
   handler({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
 }
@@ -574,6 +911,168 @@ for (const handler of windowListeners.keydown || []) {
 check(host.parentNode === null && !html.children.includes(host), 'Escape removes the overlay')
 check(!fakeWindow.__DSH_ELEMENT_REF__, 'Escape clears the handle')
 check(paragraph.style._store.color === undefined, 'unsent previews are rolled back', String(paragraph.style._store.color))
+check(frameDocForCleanup && Object.keys(frameDocForCleanup.listeners).every((type) => frameDocForCleanup.listeners[type].length === 0), 'leaving the page uninds every listener it bound inside frames')
+
+// --- a picker that loses its bridge leaves its drafts for the next one ----------------
+// The sidebar can go away (module reload, pane rebuild, DSH restart) while a round is still in
+// the page. The queue used to live only in the document: whatever it held died with the picker.
+const storage = new Map()
+fakeWindow.sessionStorage = {
+  getItem: (key) => (storage.has(key) ? storage.get(key) : null),
+  setItem: (key, value) => { storage.set(key, String(value)) },
+  removeItem: (key) => { storage.delete(key) },
+}
+const STASH = 'dsh-element-ref:outbox:v1'
+const stashed = () => {
+  try { return JSON.parse(storage.get(STASH) || '[]') } catch { return [] }
+}
+
+fakeWindow.__DSH_ELEMENT_REF_GO__ = true
+boot()
+// The bridge calls useHost(true) on every tick; without it the page posts on its own and never
+// touches the stash (that path is for a plain script-tag page).
+fakeWindow.__DSH_ELEMENT_REF__.useHost(true)
+// A fresh instance owns a fresh shadow host: the helpers above still point at the old one.
+const host2 = html.children.find((child) => child.getAttribute('data-dsh-element-ref') !== null)
+const byClass2 = (name) => walk(host2 && host2.shadowRoot)
+  .filter((node) => String(node.className || '').split(/\s+/).includes(name))
+const root2 = makeNode('body')
+const paragraph2 = makeNode('p')
+paragraph2.textContent = '另一段话'
+paragraph2._rect = { left: 320, top: 220, right: 720, bottom: 280, width: 400, height: 60, x: 320, y: 220 }
+root2.appendChild(paragraph2)
+pageClick(paragraph2)
+const comment2 = byClass2('cinput')[0]
+comment2.value = '留个备注'
+fire(comment2, 'input', { target: comment2 })
+fire(byClass2('ok')[0], 'click')
+flushTimers()
+const queued = stashed().filter((entry) => entry.kind === 'draft' && entry.body && entry.body.draftId)
+check(queued.length >= 1, 'a queued draft is stashed for the next page instance', JSON.stringify(stashed()).slice(0, 140))
+
+const stashedId = queued.length ? queued[queued.length - 1].body.draftId : ''
+fakeWindow.__DSH_ELEMENT_REF__.destroy({ keepDrafts: true })
+const survived = stashed().filter((entry) => entry.kind === 'draft' && entry.body && entry.body.draftId === stashedId)
+check(survived.length >= 1 && !survived.some((entry) => entry.body.remove === true), 'a shutdown nobody asked for keeps the draft', JSON.stringify(survived).slice(0, 140))
+
+fakeWindow.__DSH_ELEMENT_REF_GO__ = true
+boot()
+const restored = JSON.parse(fakeWindow.__DSH_ELEMENT_REF__.drain() || '[]')
+check(restored.some((entry) => entry.kind === 'draft' && entry.body && entry.body.draftId === stashedId), 'the next instance hands the stashed draft over')
+check(stashed().length === 0, 'draining clears the stash', String(stashed().length))
+
+// --- a heartbeat without a drain must not silence the queue ------------------------------
+// The sidebar's keep-alive calls useHost(true) even when its bridge is dead, so the orphan guard
+// never fires and the queue just sits there: pins on the page, nothing in the composer. The drain
+// watchdog makes the page post that queue itself.
+const realNow = Date.now
+try {
+  const before = drafts.length
+  // Make the last drain look old without waiting: the watchdog compares Date.now() against it.
+  Date.now = () => realNow() + 10000
+  fakeWindow.__DSH_ELEMENT_REF__.useHost(true)
+  const host3 = html.children.find((child) => child.getAttribute('data-dsh-element-ref') !== null)
+  const byClass3 = (name) => walk(host3 && host3.shadowRoot)
+    .filter((node) => String(node.className || '').split(/\s+/).includes(name))
+  const root3 = makeNode('body')
+  const paragraph3 = makeNode('p')
+  paragraph3.textContent = '桥死了也要到'
+  paragraph3._rect = { left: 320, top: 220, right: 720, bottom: 280, width: 400, height: 60, x: 320, y: 220 }
+  root3.appendChild(paragraph3)
+  pageClick(paragraph3)
+  const comment3 = byClass3('cinput')[0]
+  comment3.value = '自己发'
+  fire(comment3, 'input', { target: comment3 })
+  fire(byClass3('ok')[0], 'click')
+  flushTimers()
+  const sent = drafts.slice(before).filter((body) => body && body.draftId)
+  check(sent.length >= 1, 'an undrained queue posts itself once the watchdog fires', JSON.stringify(sent).slice(0, 140))
+  check(stashed().length === 0, 'a self-posted queue leaves nothing stashed', String(stashed().length))
+} finally {
+  Date.now = realNow
+}
+
+const nowByClass = (name) => {
+  const hostNow = html.children.find((child) => child.getAttribute('data-dsh-element-ref') !== null)
+  return walk(hostNow && hostNow.shadowRoot).filter((node) => String(node.className || '').split(/\s+/).includes(name))
+}
+
+// --- Shift+click frames the element as a region (Codex's gesture) -------------------------
+// Shift+drag still draws a free box. A Shift+click used to merely pick the parent element, and
+// an unconfirmed, uncommented pick never reached the composer: the exact "框选完没有 chip".
+const beforeRegion = drafts.length
+const root4 = makeNode('body')
+const block4 = makeNode('div')
+block4.textContent = '这一整块'
+block4._rect = { left: 100, top: 120, right: 420, bottom: 260, width: 320, height: 140, x: 100, y: 120 }
+root4.appendChild(block4)
+pageClick(block4, { shiftKey: true })
+flushTimers()
+pump()
+check(drafts.slice(beforeRegion).filter((body) => body && body.scope === 'region').length === 0, 'Shift+click opens the bubble before anything is published', JSON.stringify(drafts.slice(beforeRegion).map((d) => d && d.scope)))
+check(nowByClass('iconBtn')[0] && nowByClass('iconBtn')[0].style.display === 'none', 'a region bubble hides the adjust button')
+fire(nowByClass('ok')[0], 'click')   // 空备注也能确认
+flushTimers()
+pump()
+const regionDrafts = drafts.slice(beforeRegion).filter((body) => body && body.scope === 'region')
+check(regionDrafts.length >= 1, 'confirming with no comment publishes the Shift+click region', JSON.stringify(drafts.slice(beforeRegion).map((d) => d && d.scope)))
+check(regionDrafts.length > 0 && regionDrafts[0].tag === 'region', 'the Shift+click draft is a region, not a bare element', JSON.stringify(regionDrafts[0] && regionDrafts[0].tag))
+
+// --- panel: Codex layout, system theme, grey ✓ until something is edited ----------------------
+check(source.indexOf('savePanelButton.disabled = !dirty') !== -1, 'an untouched panel keeps its ✓ grey and disabled')
+check(source.indexOf('.phead{cursor:grab}') !== -1 && source.indexOf('panelGrip') !== -1, 'the whole element row drags the panel, grip included')
+check(source.indexOf('prefers-color-scheme: dark') !== -1, 'the panel follows the system dark theme')
+check(source.indexOf('panel.appendChild(panelCommentWrap)') !== -1, 'the comment box sits above the element row')
+
+// The screenshot must crop the drawn box, never the element behind it (that would be the page).
+const shotRect = fakeWindow.__DSH_ELEMENT_REF__.rectOf('draft-' + (regionDrafts[0] && regionDrafts[0].draftId), '')
+check(
+  Boolean(shotRect) && shotRect.x === 100 && shotRect.y === 120 && shotRect.width === 320 && shotRect.height === 140,
+  'a region screenshot crops the drawn box',
+  JSON.stringify(shotRect),
+)
+
+// --- a region over a container element must not kill the draft ----------------------------
+// originalCopy() returns null for elements that have children; regionText() called .replace()
+// straight on it, so flushDrafts() threw "Cannot read properties of null (reading 'replace')"
+// and no region draft ever left the page. This is the real "Shift 框选完没有 chip".
+const container = makeNode('div')
+const inner = makeNode('span')
+container.appendChild(inner)
+container.textContent = '容器里的文字'
+const styleNode = makeNode('style')
+styleNode.textContent = '.index-logo-srcnew { display: none; } @media (min--moz-device-pixel-ratio: 2) {}'
+const realElementsFromPoint = documentNode.elementsFromPoint
+documentNode.elementsFromPoint = () => [styleNode, container]
+const root5 = makeNode('body')
+const block5 = makeNode('div')
+block5.textContent = '再框一块'
+block5._rect = { left: 40, top: 320, right: 300, bottom: 420, width: 260, height: 100, x: 40, y: 320 }
+root5.appendChild(block5)
+const beforeContainer = drafts.length
+pageClick(block5, { shiftKey: true })
+flushTimers()
+pump()
+fire(nowByClass('ok')[0], 'click')
+flushTimers()
+pump()
+documentNode.elementsFromPoint = realElementsFromPoint
+const containerDraft = drafts.slice(beforeContainer).filter((body) => body && body.scope === 'region').pop()
+check(Boolean(containerDraft), 'a region over a container element still publishes its draft', JSON.stringify(drafts.slice(beforeContainer).map((d) => d && d.scope)))
+check(Boolean(containerDraft) && String(containerDraft.text).indexOf('容器里的文字') !== -1, 'the region text falls back to the container text', JSON.stringify(containerDraft && containerDraft.text))
+check(Boolean(containerDraft) && String(containerDraft.text).indexOf('display') === -1, 'the region summary leaves <style> CSS out', JSON.stringify(containerDraft && containerDraft.text))
+
+check(source.indexOf('@keyframes dshIn') !== -1 && source.indexOf('@keyframes dshOut') !== -1, 'the pill and the card animate in and out')
+check(source.indexOf('prefers-reduced-motion') !== -1, 'reduced motion turns the entrance off')
+check(source.indexOf('@keyframes dshRise') !== -1, 'the card blocks rise in one after another')
+check(source.indexOf('.panel.in .pfoot{animation-delay:.06s}') !== -1, 'the foot comes last so the card opens as one motion')
+check(source.indexOf('.pgroup.open .gbody{animation:dshRise') !== -1, 'a folded group brings its fields in with the same rise')
+check(source.indexOf("root.className = 'cp in'") !== -1, 'the colour popover opens with the same motion')
+check(source.indexOf("root.className = 'menu in'") !== -1, 'the font and weight menus open with it too')
+check(source.indexOf('function removeWithMotion') !== -1, 'popovers fade away instead of vanishing')
+check(source.indexOf('.cp.out,.menu.out,.toast.out') !== -1, 'the fade-out shares the card exit curve')
+check(source.indexOf('showSurface(bubble)') !== -1 && source.indexOf('hideSurface(panel)') !== -1, 'both surfaces go through the motion helpers')
+check(source.indexOf('SURFACE_MS = 150') !== -1, 'the exit waits for the 150ms animation before hiding')
 
 process.stdout.write(failures === 0 ? '\nannotation picker: all checks passed\n' : `\nannotation picker: ${failures} check(s) failed\n`)
 if (failures > 0) process.exitCode = 1

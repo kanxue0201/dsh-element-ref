@@ -5,6 +5,13 @@
  *   node scripts/smoke-server.mjs
  */
 import { createServer, request } from 'node:http'
+import { readFileSync as readText } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join as joinPath } from 'node:path'
+
+// Keep the host log tiny for this run so the trim can be observed.
+process.env.DSH_ELEMENT_REF_LOG_LIMIT = '4'
+
 import { apply, inject, name } from '../lib/index.js'
 
 const routes = new Map()
@@ -79,7 +86,7 @@ check(JSON.stringify(inject) === '["webServer","tools"]', 'injects webServer and
 const tool = tools.get('element_ref_details')
 check(tool !== undefined, 'registers the details tool')
 check(tool && typeof tool.execute === 'function' && typeof tool.output.render === 'function', 'the tool executes and renders')
-const ROUTES = ['picker.js', 'collect', 'draft', 'items', 'update', 'command', 'commands', 'restore', 'delete', 'clear', 'consume', 'purge', 'reassign', 'debug', 'shot']
+const ROUTES = ['picker.js', 'collect', 'draft', 'items', 'update', 'command', 'commands', 'jobs', 'job-result', 'restore', 'delete', 'clear', 'consume', 'purge', 'reassign', 'debug', 'shot']
 check(
   ROUTES.every((name) => routes.has(`/element-ref/${name}`)) && routes.size === ROUTES.length,
   'every route registered',
@@ -128,6 +135,7 @@ const descriptor = {
   styles: { color: 'rgb(255, 255, 255)', 'background-color': 'rgb(47, 107, 255)' },
   source: 'src/components/Pricing.tsx:42:9',
   ancestors: 'main#app > section.plans > div#plan-pro',
+  role: 'button',
   pickedAt: new Date().toISOString(),
 }
 const collected = await fetch(`${base}/element-ref/collect`, {
@@ -142,6 +150,105 @@ check(collected.headers.get('access-control-allow-origin') === '*', 'collect ans
 const one = await (await fetch(`${base}/element-ref/items`)).json()
 check(one.items.length === 1 && one.items[0].selector === descriptor.selector, 'list returns the pick')
 check(typeof one.items[0].receivedAt === 'string', 'pick carries receivedAt')
+
+// The model-facing rows say at least what the message card says: the source hint, the ancestors,
+// the role and the id travel with the row instead of living only in the prompt text.
+const earlyRows = JSON.parse(tools.get('element_ref_details').execute({}).text)
+check(earlyRows.length === 1 && earlyRows[0].source === descriptor.source, 'the tool row carries the source hint', JSON.stringify(earlyRows[0]).slice(0, 200))
+check(earlyRows[0].ancestors === descriptor.ancestors && earlyRows[0].role === 'button', 'the tool row carries ancestors and role')
+check('elementId' in earlyRows[0] && earlyRows[0].elementId === '', 'the tool row carries the elementId field')
+check(!('textRange' in earlyRows[0]), 'a plain element pick carries no text range field', JSON.stringify(earlyRows[0]).slice(0, 120))
+
+// 还没发出去的草稿也要能读：用户刚点完、还没按发送的时候，工具就要看得见这一行。
+const earlyDraft = await (await fetch(`${base}/element-ref/draft`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ draftId: 'live-1', order: 2, selector: '#hero-cta', tag: 'button', text: 'Go Pro', comment: '' }),
+})).json()
+check(earlyDraft.ok === true, 'a draft is stored before it is sent', JSON.stringify(earlyDraft))
+const detailRows = JSON.parse(tools.get('element_ref_details').execute({}).text)
+check(detailRows.length === 2 && detailRows.some((row) => row.tag === 'button' && row.selector === '#hero-cta'), 'the tool lists an unsent draft too', JSON.stringify(detailRows.map((row) => row.tag + ' ' + row.selector)))
+await fetch(`${base}/element-ref/draft`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ draftId: 'live-1', remove: true }),
+})
+
+// --- model reads of the live page: a job queue the renderer drains and answers -------------------
+const resolveTool = tools.get('element_ref_resolve')
+const verifyTool = tools.get('element_ref_verify')
+check(resolveTool && verifyTool && typeof resolveTool.execute === 'function', 'registers the resolve and verify tools')
+
+const unknownOrder = JSON.parse((await verifyTool.execute({ order: 9 })).text)
+check(unknownOrder.ok === false && /no annotation with order 9/.test(unknownOrder.error), 'verify names the missing annotation', JSON.stringify(unknownOrder))
+const emptySelector = JSON.parse((await resolveTool.execute({ selector: '  ' })).text)
+check(emptySelector.ok === false && emptySelector.error === 'selector is empty', 'resolve refuses an empty selector', JSON.stringify(emptySelector))
+
+const pendingResolve = resolveTool.execute({ selector: '#plan-pro > button.cta', text: 'Pro', waitMs: 1200 })
+await new Promise((resolve) => setTimeout(resolve, 30))
+const queued = await (await fetch(`${base}/element-ref/jobs?since=0`)).json()
+const inspectJob = queued.jobs && queued.jobs[0]
+check(queued.jobs.length === 1 && inspectJob.type === 'inspect' && inspectJob.selector === '#plan-pro > button.cta', 'resolve queues one inspect job', JSON.stringify(queued))
+check(inspectJob.expect === null && inspectJob.pickText === 'Pro' && inspectJob.waitMs === 1200 && inspectJob.retries === 0, 'the job carries the read parameters', JSON.stringify(inspectJob))
+check(queued.version === inspectJob.id, 'the jobs cursor is the entry id', JSON.stringify(queued))
+const answered = await fetch(`${base}/element-ref/job-result`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ id: inspectJob.id, ok: true, found: true, count: 1, tag: 'button', text: 'Go Pro', attempt: 1 }),
+})
+check(answered.status === 200 && (await answered.json()).ok === true, 'a job answer is accepted')
+const resolved = JSON.parse((await pendingResolve).text)
+check(resolved.ok === true && resolved.found === true && resolved.tag === 'button' && resolved.text === 'Go Pro', 'resolve hands the page answer to the model', JSON.stringify(resolved))
+const noMore = await (await fetch(`${base}/element-ref/jobs?since=${inspectJob.id}`)).json()
+check(noMore.jobs.length === 0, 'the jobs cursor advances', JSON.stringify(noMore))
+const lateAnswer = await (await fetch(`${base}/element-ref/job-result`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ id: 9999, ok: true }),
+})).json()
+check(lateAnswer.ok === false, 'an answer for an unknown job is noted, not applied', JSON.stringify(lateAnswer))
+
+// verify by annotation: the selector and the asked-for CSS (and the new copy) come from the row.
+await fetch(`${base}/element-ref/collect`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({
+    ...descriptor,
+    selector: '.hero h1',
+    adjustments: { 文本颜色: '#a25757', 文本: 'Ship faster' },
+    cssAdjustments: { color: '#a25757', position: 'relative' },
+    frame: { selector: 'iframe#story', page: 'http://127.0.0.1:3210/iframe.html', title: 'Story', src: '/iframe.html' },
+    previewLimits: '边框预览在上边被页面样式压住，其余 3 条边已生效',
+  }),
+})
+const cssRows = JSON.parse(tools.get('element_ref_details').execute({}).text)
+check(cssRows[1].cssAdjustments && cssRows[1].cssAdjustments.color === '#a25757', 'the tool row carries cssAdjustments', JSON.stringify(cssRows[1].cssAdjustments))
+check(cssRows[1].frame && cssRows[1].frame.selector === 'iframe#story' && cssRows[1].frame.title === 'Story', 'the tool row names the iframe the selector lives in', JSON.stringify(cssRows[1].frame))
+check(cssRows[1].previewLimits === '边框预览在上边被页面样式压住，其余 3 条边已生效', 'the tool row carries the preview limit', cssRows[1].previewLimits)
+check(cssRows[0].frame === null && cssRows[0].previewLimits === '', 'top-page rows have frame null and no limit', JSON.stringify([cssRows[0].frame, cssRows[0].previewLimits]))
+// The row's ref is assigned by the host (the deleted word pin used one up), so read it back.
+const cssRef = (await (await fetch(`${base}/element-ref/items`)).json()).items[1].ref
+const pendingVerify = verifyTool.execute({ ref: cssRef, styles: { 'font-size': '14px' }, count: 1 })
+await new Promise((resolve) => setTimeout(resolve, 30))
+const verifyQueue = await (await fetch(`${base}/element-ref/jobs?since=${inspectJob.id}`)).json()
+const verifyJob = verifyQueue.jobs[0]
+check(verifyJob && verifyJob.selector === '.hero h1' && verifyJob.expect.styles.color === '#a25757' && verifyJob.expect.styles['font-size'] === '14px', 'verify checks the annotation selector plus the asked CSS', JSON.stringify(verifyJob && verifyJob.expect))
+check(verifyJob.expect.text === 'Ship faster' && verifyJob.expect.count === 1 && verifyJob.retries === 5, 'verify carries the new copy, the count and the retries', JSON.stringify(verifyJob && verifyJob.expect))
+await fetch(`${base}/element-ref/job-result`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ id: verifyJob.id, ok: false, found: true, checks: [{ kind: 'style', prop: 'color', expected: '#a25757', actual: 'rgb(0, 0, 0)', ok: false }], attempt: 6 }),
+})
+const verified = JSON.parse((await pendingVerify).text)
+check(verified.ok === false && verified.checks[0].prop === 'color' && verified.attempt === 6, 'verify reports the failed check to the model', JSON.stringify(verified))
+const storedAnswer = (await (await fetch(`${base}/element-ref/jobs?since=0`)).json()).jobs.find((job) => job.id === verifyJob.id)
+check(storedAnswer && storedAnswer.answered && storedAnswer.answered.ok === false, 'the answer is kept with the job for debugging', JSON.stringify(storedAnswer && storedAnswer.answered))
+const removedCss = await (await fetch(`${base}/element-ref/delete`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ ref: cssRef }),
+})).json()
+check(removedCss.count === 1, 'the css pick is removed again', JSON.stringify(removedCss))
 
 // --- annotations: comment edits become commands the page polls for ------------------------
 const updated = await (await fetch(`${base}/element-ref/update`, {
@@ -375,6 +482,65 @@ connectionOn = false
 
 const missing = await fetch(`${base}/element-ref/nothing`)
 check(missing.status === 404, 'unknown path stays unhandled', missing.status)
+
+// A process can hold two instances of this plugin: the profile lists the package as a bundle and
+// also resolves it as a dependency, so the app mounts it twice with separate module scopes. A POST
+// lands in one instance's routes while the tool call lands in the other — the library must be
+// shared, or the sidebar shows the pick and the model reads an empty list.
+const routesB = new Map()
+const toolsB = new Map()
+const effectsB = []
+const { apply: applySecond } = await import('../lib/index.js?second-instance')
+applySecond({
+  get() { return undefined },
+  effect(factory) {
+    const dispose = factory()
+    effectsB.push(dispose)
+    return dispose
+  },
+  tools: {
+    register(definition) {
+      toolsB.set(definition.name, definition)
+      return () => toolsB.delete(definition.name)
+    },
+  },
+  webServer: {
+    getOrigin: () => base,
+    get port() { return server.address().port },
+    register(route) {
+      routesB.set(route.path, route)
+      return () => routesB.delete(route.path)
+    },
+  },
+})
+check(toolsB.get('element_ref_details') !== undefined, 'the second instance registers the tool too')
+const postDraft = (body) => fetch(`${base}/element-ref/draft`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify(body),
+})
+const firstPost = await postDraft({ draftId: 'two-instances', order: 1, selector: '#shared-library', tag: 'div', text: 'shared' })
+check(firstPost.ok, 'the second instance posts through the first instance routes', firstPost.status)
+const sharedRows = JSON.parse(toolsB.get('element_ref_details').execute({}).text)
+check(
+  sharedRows.some((row) => row.selector === '#shared-library'),
+  'the other instance sees rows posted by the first',
+  JSON.stringify(sharedRows.map((row) => row.selector)),
+)
+await postDraft({ draftId: 'two-instances', remove: true })
+for (const dispose of effectsB.reverse()) dispose()
+
+// The host log is a debugging aid; it must not grow without bound.
+const hostLogFile = joinPath(tmpdir(), 'dsh-element-ref-host.log')
+for (let i = 0; i < 6; i += 1) {
+  await fetch(`${base}/element-ref/collect`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ selector: `#trim-${i}`, tag: 'div' }),
+  })
+}
+const logLines = readText(hostLogFile, 'utf8').split('\n').filter(Boolean).length
+check(logLines <= 6, 'the host log is trimmed instead of growing forever', logLines)
 
 for (const { dispose } of effects.reverse()) dispose()
 check(routes.size === 0, 'effects dispose their routes', routes.size)

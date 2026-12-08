@@ -20,6 +20,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PREFIX = 'dsh-element-ref/'
 const ENTRIES = [
   'lib',
+  'assets',
   'cordis.patch.yml',
   'package.json',
   'README.md',

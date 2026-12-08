@@ -223,9 +223,9 @@ check(!source.includes('injectPicker(stale'), 'a stale picker is destroyed, neve
 check(source.includes('function allBrowserFrames'), 'clearing looks at every sidebar browser frame')
 check(source.includes('frames.push(bridgeFrame)'), 'the bridged frame is cleared even when it is not listed')
 check(source.includes('if (cleared) return \'cleared\''), 'one cleared frame is enough to report a wipe')
-// Chips are labels now: no panel, no buttons, hover shows the shortened requirement.
-check(source.includes('function chipHint'), 'a chip answers a hover with the shortened requirement')
-check(source.includes('title: chipHint(item)'), 'the chip title is the requirement, not the selector')
+// Chips are the sentence itself now: one native reference node, no panel, no extra row.
+check(!source.includes('function chipHint'), 'the old hover hint went with the chip row')
+check(source.includes("'data-element-ref': 'dock-slot'") === false, 'no second chip surface is drawn')
 check(!source.includes('dockPanel'), 'the chip panel is gone')
 check(!source.includes('setOpen('), 'a chip no longer opens anything')
 check(source.includes('seedCursor'), 'a freshly attached page jumps to the head of the command queue')
@@ -233,15 +233,34 @@ check(source.includes("since=999999999"), 'seeding asks the host for the current
 check(source.includes('function cardMarkup'), 'each chip rides into the draft as a wire marker the transcript paints')
 check(source.includes('function ElementRefCard'), 'a user-text node paints the marker as a block, so the sentence falls on its own line')
 check(source.includes("ctx.slots.inject('conversation.user.text.node'"), 'the block is registered in the transcript, not in the composer')
-check(source.includes("actions.setDraft(cards + (typed ? CARD_BREAK + typed : ''))"), 'a card-only submit still submits: the markers keep the draft non-empty')
+check(source.includes('function syncDraft'), 'one step keeps the sentence and the host rows in step')
+check(source.includes('function insertAtCaret(text)'), 'a pick is typed into the sentence where the user is')
+check(source.includes("beacon('draft-insert'"), 'a marker that landed is reported')
+check(!source.includes('installSendBridge'), 'the send bridge is gone: the app owns its own button')
+check(!source.includes('syncSendEnabled'), 'nothing writes to the send button any more')
+check(source.includes('function stripMarker'), 'deleting a marker withdraws its row')
+check(source.includes('function chipLabelsOnScreen'), 'a chip sitting in the editor counts as present')
+check(source.includes('chipLabel(item) === label'), 'deleting a chip retires its row')
+check(source.includes("typeof face.snapshot === 'function'"), 'a cold composer still yields an insertion span')
+check(!source.includes('installReferenceChip'), 'the chip goes in through the app, not through our own node')
+check(source.includes("if (present.size === 0 && text === '')"), 'an emptied editor means the round went out')
+check(source.includes('pickedAtOf(item) < composerEmptyAt - 1500'), 'a pick from an earlier round is dropped, not typed again')
+check(source.includes('&& present.has(item.ref)) stripMarker(item)'), 'a spent chip is taken back out of the sentence')
+check(source.includes("beacon('stale-drop'"), 'a dropped leftover reports itself')
+check(source.includes('function scheduleAutoSend(rows)'), 'an instant pick hands the round to the app')
+check(source.includes('item.send && !sentRefs.has(item.ref)'), 'only a row that asked to be sent goes out, and only once')
+check(source.includes('sentRefs.add(item.ref)'), 'the auto-send is one-shot per row')
+check(source.includes("beacon('auto-send'"), 'the auto-send reports what the app did')
 check(!source.includes('按这条批注改。'), 'the canned sentence is gone')
 check(!source.includes('细节（选择器 / HTML 快照 / 当前样式）'), 'the body never shows the user a URL')
 check(source.includes("](dsh-element:'"), 'the marker names the reference the transcript parses back')
 check(source.includes('finishRound'), 'a sent round clears its chips and its pins')
 check(source.includes('function captureShot'), 'a picked picture is photographed, since markup carries no pixels')
-check(source.includes('const order = prefix ? prefix[1] : (/^\\d+$/.test(refId) ? refId : \'\')'), 'a lone card takes its number from the marker ref')
+check(source.includes("const wireOrder = wireCut < 0 ? refId : refId.slice(0, wireCut)"), 'a marker carries the row ref beside the number')
+check(source.includes("const order = prefix ? prefix[1] : (/^\\d+$/.test(wireOrder) ? wireOrder : '')"), 'a lone card takes its number from the wire')
 check(source.includes('capturePage({'), 'the crop comes from the webview itself')
-check(source.includes("const SHOT_TAGS = { img: 1, svg: 1, canvas: 1 }"), 'only pictures are photographed')
+check(source.includes('const fullPage = item.scope'), 'regions and elements are shot as the whole viewport, Codex style')
+check(source.includes('overlayHidden(true,'), 'the full-page shot keeps the pin and frame but drops the bubble')
 check(source.includes('if (!rect || rect.width < 4 || rect.height < 4)'), 'a zero-size element is not photographed')
 // 切标签页 ≠ 用户走开了：每个标签页各记一份开关。切走时图标变灰但脚本与标号留着，
 // 切回来恢复；只有「被开着的那一页自己刷新」才作废那一轮。
@@ -343,21 +362,22 @@ check(clientSource.includes("const NEW_TASK_KEY = 'new-task'"), 'a task without 
 check(clientSource.includes('if (!sessionId && actions) loose.actions = actions'), 'an unnamed composer still hands the send path its face')
 check(clientSource.includes('if (key === \'new-task\' && loose.actions) return loose.actions'), 'the unnamed bucket sends through the loose composer')
 check(clientSource.includes("postJson('/reassign', { from: NEW_TASK_KEY, to: sid })"), 'the unnamed bucket is re-homed once the task gets a real id')
-check(clientSource.includes('function fillEditable(items)'), 'the hero composer is driven through its editor')
+check(clientSource.includes('function insertAtCaret(text)'), 'the hero composer is typed into its own editor')
 check(clientSource.includes("document.execCommand('insertText', false, text)"), 'the markers are typed like a keystroke, so the editor keeps them')
-check(clientSource.includes("why: 'dom-fill'"), 'the DOM fallback reports itself')
+check(clientSource.includes('function writeDraftText(text)'), 'taking a marker back out is one named step')
 check(
-  (clientSource.match(/if \(filled\) void finishRound\(items\)/g) || []).length === 2,
-  'the hero composer ends the round on both the button and Enter',
+  (clientSource.match(/void finishRound\(gone\)/g) || []).length === 1,
+  'an emptied editor spends the round exactly once',
 )
-check(clientSource.includes("actions.setDraft(cards + (typed ? CARD_BREAK + typed : ''))"), 'nothing is typed on the user’s behalf')
+check(clientSource.includes('function stripAllMarkers'), 'clearing the round clears the sentence too')
 check(!clientSource.includes('defaultLead'), 'the auto-written prompt is gone')
 check(!clientSource.includes('按这条批注改'), 'the canned sentence is gone')
 check(clientSource.includes('async function discardItem'), 'a chip can be dropped on its own')
 check(clientSource.includes('const dropAbandonedRound = async () =>'), 'stopping the picker can end an unsent round')
 check(clientSource.includes("beacon('round-dropped'"), 'an abandoned round is reported')
-check(clientSource.includes("'data-element-ref': 'dock-kill'"), 'the chip shows a × on hover')
-check(clientSource.includes("title: '取消这次修改'"), 'the × says what it does')
+check(!clientSource.includes('function DockRow'), 'the old chip row is gone for good')
+check(!clientSource.includes('function mountDock'), 'nothing is mounted above the input any more')
+check(clientSource.includes('function installSessionSync()'), 'session bookkeeping runs without UI')
 
 // --- the composer seat is a hidden marker; the chip row is the visible surface ---------
 const actions = {
@@ -376,7 +396,37 @@ check(
 )
 
 // --- prompt assembly, the only thing a send can produce -------------------------------
-const { buildPrompt, buildFinalPrompt } = plugin.__test
+const { buildPrompt, buildFinalPrompt, chipTipText, detectSpanOf, chipOccurrenceOf } = plugin.__test
+check(
+  chipTipText({ requirement: '把按钮改成蓝色', comment: 'ignored' }) === '把按钮改成蓝色',
+  'a hovering chip reveals the note the user wrote',
+)
+check(chipTipText({ requirement: '', comment: '  两行\n注释  ' }) === '两行 注释', 'the note is flattened to one readable line')
+check(chipTipText({ tag: 'button', order: 2 }) === '', 'a pick without a note stays quiet')
+check(
+  JSON.stringify(detectSpanOf([{ offset: 0, length: 10 }], { offset: 12, length: 3 })) === JSON.stringify({ start: 3, end: 4 }),
+  'a chip behind another chip loses the clipboard length it added',
+)
+check(
+  JSON.stringify(detectSpanOf([{ offset: 0, length: 5 }, { offset: 5, length: 4 }], { offset: 9, length: 3 })) === JSON.stringify({ start: 2, end: 3 }),
+  'every chip before the target collapses to one placeholder',
+)
+check(
+  JSON.stringify(detectSpanOf([{ offset: 20, length: 6 }], { offset: 4, length: 2 })) === JSON.stringify({ start: 4, end: 5 }),
+  'chips after the target do not shift it',
+)
+check(
+  chipOccurrenceOf([{ source: 'element', ref: '1~draft-a' }, { source: 'element', ref: '2~draft-b' }], 'draft-b').ref === '2~draft-b',
+  'an orphaned chip is found by its ledger ref',
+)
+check(
+  chipOccurrenceOf([{ source: 'reference', ref: '1~draft-a' }], 'draft-a') === undefined,
+  'another source’s chip is never treated as ours',
+)
+check(
+  chipOccurrenceOf([{ source: 'element', ref: '1~draft-a' }], 'draft-x') === undefined,
+  'a ref with no chip on screen deletes nothing',
+)
 const oneText = buildPrompt(items[0], false)
 check(oneText.includes('#plan-pro > button.cta'), 'scoped request names the selector')
 check(oneText.includes('只修改下面这一个元素'), 'scoped request limits the blast radius')
@@ -386,6 +436,116 @@ check(oneText.trimEnd().endsWith('修改要求：'), 'request leaves a place for
 
 const styleOnly = buildPrompt(items[0], true)
 check(styleOnly.includes('只调整下面这个元素的视觉样式'), 'style-only variant')
+
+// The card headline carries the one source clue that tells the user which file this is, and
+// nothing more: the rest of the hint stays in the message block.
+const { shortSource, quoteTextFor } = plugin.__test
+check(shortSource({ source: 'react /src/components/Hero.tsx:12:5 | react-comp Hero < App' }) === 'Hero.tsx:12', 'react hint shortens to file:line', shortSource({ source: 'react /src/components/Hero.tsx:12:5' }))
+check(shortSource({ source: 'vue /src/App.vue (App)' }) === 'App.vue', 'vue hint shortens to the file')
+check(shortSource({ source: 'src/components/Pricing.tsx:42:9' }) === 'Pricing.tsx:42', 'a bare path still shortens')
+check(shortSource({ source: 'data-testid=hero' }) === '', 'a test id is not a source file')
+check(shortSource({}) === '' && shortSource({ source: '' }) === '', 'no hint, no suffix')
+check(quoteTextFor(items[0], false, 0).startsWith('<button class="cta"> 文本“Go Pro”（Pricing.tsx:42）'), 'the card headline ends with the source file', quoteTextFor(items[0], false, 0))
+const pageRow = quoteTextFor({ scope: 'page', tag: 'page', text: '首页', source: 'react /src/pages/Home.tsx:1:1' }, false, 0)
+check(!pageRow.includes('Home.tsx'), 'a page annotation shows no source file', pageRow)
+
+// A named object (data-dsh-annotatable) is called by its name on the card and in the block.
+const namedRow = { ...items[0], name: '销量图' }
+check(quoteTextFor(namedRow, false, 0).startsWith('「销量图」<button class="cta">'), 'the card names the object first', quoteTextFor(namedRow, false, 0))
+check(buildPrompt(namedRow, false).includes('对象名：销量图'), 'the block names the object for the model')
+
+// --- an element inside a same-origin iframe, and a border the preview could not show ---------
+{
+  const frameRow = {
+    ...items[0], frame: { selector: 'iframe#story', page: 'http://127.0.0.1:3210/iframe.html', title: 'Story', src: '/iframe.html' },
+    previewLimits: '边框预览在上、左边被页面样式压住，其余 2 条边已生效',
+  }
+  const frameBlock = buildPrompt(frameRow, false)
+  check(frameBlock.includes('所在框架：iframe#story（src=/iframe.html，框架内页面“Story”）→ 上面的选择器要到这个框架里的页面去找'), 'a frame pin tells the model which iframe the selector lives in', frameBlock)
+  check(frameBlock.indexOf('所在框架：') > frameBlock.indexOf('元素选择器：') && frameBlock.indexOf('所在框架：') < frameBlock.indexOf('元素：'), 'the frame line sits right under the selector')
+  check(frameBlock.includes('预览受限：边框预览在上、左边被页面样式压住，其余 2 条边已生效'), 'a locked border is spelled out for the model', frameBlock)
+  check(frameBlock.indexOf('预览受限：') > frameBlock.indexOf('我的要求：'), 'the limit comes after the request')
+  const plainBlock = buildPrompt({ ...items[0], frame: null, previewLimits: '' }, false)
+  check(!plainBlock.includes('所在框架：') && !plainBlock.includes('预览受限：'), 'top-page rows carry neither line', plainBlock)
+}
+
+// --- the model's page reads: a self-contained script the renderer runs in the visible tab -----
+{
+  const { inspectScript, runJobInFrame } = plugin.__test
+  check(typeof inspectScript === 'function' && typeof runJobInFrame === 'function', 'the inspect script and runner are exposed')
+  check(source.includes("ctx.effect(() => installJobPoller()"), 'the job poller is installed with the plugin')
+  const live = {
+    color: 'rgb(162, 87, 87)', 'font-size': '14px', 'font-weight': '600', padding: '12px 16px',
+    'background-color': 'rgba(47, 107, 255, 0.5)', 'border-radius': '8px', margin: '0px auto',
+  }
+  const el = {
+    tagName: 'BUTTON', id: 'cta-button', className: 'cta', textContent: 'Go Pro now', innerText: 'Go Pro now',
+    outerHTML: '<button class="cta" data-dsh-element-ref="1" data-element-ref-pin="p1">Go Pro now</button>',
+    getBoundingClientRect: () => ({ x: 10.4, y: 20.6, width: 100, height: 40 }),
+    getAttribute: () => '',
+  }
+  const others = { ...el, textContent: 'Basic', innerText: 'Basic' }
+  const sheet = { textContent: '[data-element-ref-pin="p1"]{color:red !important}' }
+  const sheetBefore = sheet.textContent
+  const document = {
+    title: 'Pricing',
+    querySelectorAll: (selector) => {
+      if (selector === 'a[') throw new SyntaxError(`'${selector}' is not a valid selector`)
+      return { '#plan-pro > button.cta': [el], '.hero h1': [], '.many': [others, el], '#element-ref-rules': sheet ? [sheet] : [] }[selector] || []
+    },
+    getElementById: (id) => (id === 'element-ref-rules' ? sheet : null),
+    createElement: () => ({ style: {}, parentNode: null }),
+    body: { appendChild(node) { node.parentNode = { removeChild() {} } } },
+  }
+  const getComputedStyle = (node) => (node === el
+    ? { getPropertyValue: (key) => live[key] || '' }
+    : { color: 'rgb(255, 0, 0)', getPropertyValue: (key) => live[key] || '' })
+  const read = (job) => JSON.parse(new Function('document', 'getComputedStyle', 'location', 'innerWidth', 'innerHeight', `return ${inspectScript(job)}`)(
+    document, getComputedStyle, { href: 'http://localhost:5173/pricing' }, 1280, 800,
+  ))
+
+  const resolved = read({ type: 'inspect', selector: '#plan-pro > button.cta', expect: null })
+  check(resolved.ok === true && resolved.found === true && resolved.count === 1 && resolved.tag === 'button' && resolved.classes === 'cta', 'resolve reads the matched element', JSON.stringify(resolved).slice(0, 200))
+  check(resolved.text === 'Go Pro now' && resolved.page === 'http://localhost:5173/pricing' && resolved.viewport.width === 1280, 'resolve reads the text and the page')
+  check(resolved.outerHTML === '<button class="cta">Go Pro now</button>', 'the snapshot drops the picker\'s own attributes', resolved.outerHTML)
+  check(JSON.stringify(resolved.rect) === JSON.stringify({ x: 10, y: 21, width: 100, height: 40 }) && resolved.styles['font-size'] === '14px' && resolved.styles.margin === '0px auto', 'resolve rounds the box and keeps every computed value')
+  // The element's own DOM id must not be called `id`: the answer is wrapped with the job envelope's
+  // id, and a page id like “chat-submit-button” would overwrite it (Number() → NaN, tool times out).
+  check(resolved.elementId === 'cta-button' && resolved.id === undefined, 'the page id travels as elementId, not as the envelope id', JSON.stringify({ elementId: resolved.elementId, id: resolved.id }))
+  check(source.includes('{ ...answer, id: job.id }'), 'the renderer posts the job id last')
+  check(resolved.preview === true && sheet.textContent === sheetBefore, 'the preview sheet is lifted for the read and put back', sheet.textContent)
+
+  const missing = read({ type: 'inspect', selector: '.hero h1', expect: null })
+  check(missing.ok === true && missing.found === false && missing.count === 0, 'a resolve that matches nothing is still an answer', JSON.stringify(missing))
+  const invalid = read({ type: 'inspect', selector: 'a[', expect: null })
+  check(invalid.ok === false && /invalid selector/.test(invalid.error), 'a bad selector is reported, not thrown', JSON.stringify(invalid))
+
+  const good = read({ type: 'inspect', selector: '#plan-pro > button.cta', expect: { styles: { color: '#a25757', 'font-size': '14px', padding: '12px 16px', 'font-weight': '600', 'background-color': '#2f6bff80', 'border-radius': '8px', margin: '0 auto' }, text: 'Pro', count: 1 } })
+  check(good.ok === true && good.checks.every((c) => c.ok), 'verify passes the asked values in any spelling', JSON.stringify(good.checks))
+  const bad = read({ type: 'inspect', selector: '#plan-pro > button.cta', expect: { styles: { color: '#000' }, text: 'Basic', count: 2 } })
+  check(bad.ok === false && bad.checks.length === 3 && bad.checks.every((c) => !c.ok), 'verify fails a wrong colour, copy and count', JSON.stringify(bad.checks))
+  check(bad.checks[0].actual === 'rgb(162, 87, 87)', 'a failed check shows what the page computes', bad.checks[0].actual)
+  const named = read({ type: 'inspect', selector: '#plan-pro > button.cta', expect: { styles: { color: 'red' } } })
+  check(named.ok === false && named.checks[0].actual === 'rgb(162, 87, 87)', 'a named colour is compared as a colour', JSON.stringify(named.checks))
+  const absent = read({ type: 'inspect', selector: '.hero h1', expect: { styles: { color: 'red' } } })
+  check(absent.ok === false && absent.checks[0].kind === 'count' && absent.checks[0].actual === 0 && /matches nothing/.test(absent.error), 'a verify against nothing fails with the count', JSON.stringify(absent))
+  const picked = read({ type: 'inspect', selector: '.many', pickText: 'now', expect: { count: 2 } })
+  check(picked.ok === true && picked.count === 2 && picked.text === 'Go Pro now', 'pickText chooses the match carrying the text', JSON.stringify(picked))
+
+  const frame = { executeJavaScript: async (script) => new Function('document', 'getComputedStyle', 'location', 'innerWidth', 'innerHeight', `return ${script}`)(document, getComputedStyle, { href: 'http://localhost:5173/pricing' }, 1280, 800) }
+  const realTimeout = globalThis.setTimeout
+  globalThis.setTimeout = (fn) => { Promise.resolve().then(fn); return 0 }
+  try {
+    const retried = await runJobInFrame(frame, { selector: '#plan-pro > button.cta', expect: { styles: { color: 'red' } }, retries: 2, interval: 100 })
+    check(retried.ok === false && retried.attempt === 3, 'a failing verify is re-read retries times', JSON.stringify(retried).slice(0, 120))
+    const first = await runJobInFrame(frame, { selector: '#plan-pro > button.cta', expect: { styles: { color: '#a25757' } }, retries: 4, interval: 100 })
+    check(first.ok === true && first.attempt === 1, 'a passing verify stops at the first read', JSON.stringify(first).slice(0, 120))
+    const broken = await runJobInFrame({ executeJavaScript: async () => { throw new Error('webview gone') } }, { selector: 'x' })
+    check(broken.ok === false && /did not answer/.test(broken.error), 'a tab that cannot be read is reported', broken.error)
+  } finally {
+    globalThis.setTimeout = realTimeout
+  }
+}
 
 // --- several annotations travel as one ordered request --------------------------------
 items[0].order = 1
@@ -452,6 +612,28 @@ check(!source.includes("'页面里'"), 'the half-written badge left with the chi
 items.length = 0
 for (const row of savedItems) items.push(row)
 
+// --- 区域批注（Shift 框选）在提示词里是一片地方，不是某个元素 ------------------------
+const regionItem = {
+  ref: 'draft-r1',
+  draftId: 'r1',
+  draft: true,
+  order: 1,
+  scope: 'region',
+  page: 'https://kanxue.netlify.app/',
+  pageTitle: 'Elia — 个人作品集',
+  selector: '',
+  tag: 'region',
+  text: '留白太多',
+  rect: { left: 100, top: 120, width: 220, height: 140, right: 320, bottom: 260 },
+  ancestors: 'main > section',
+  comment: '这一块留白太多了',
+  adjustments: {},
+}
+const regionText = buildPrompt(regionItem, false)
+check(regionText.includes('<region> 220×140 区域（页面 100,120 - 320,260）'), 'a region row is told as a box, not an element', regionText.slice(0, 120))
+check(regionText.includes('区域内容：留白太多'), 'a region row carries the words inside the box')
+check(!regionText.includes('元素选择器：'), 'a region row has no selector')
+
 // --- the picker itself offers the annotation UI ---------------------------------------
 const pickerSource = await readFile(new URL('../lib/picker.js', import.meta.url), 'utf8')
 check(!pickerSource.includes('正在批注'), 'the picker has no floating bar: sending lives in the composer only')
@@ -461,6 +643,10 @@ for (const label of ['文本', '文本颜色', '背景', 'Opacity', '字体', '�
   check(pickerSource.includes(`'${label}'`), `style field: ${label}`)
 }
 check(pickerSource.includes('order: mark.order'), 'the picker tags every annotation with its order')
+check(pickerSource.includes('function selectRegion'), 'the picker can pin a dragged region')
+check(pickerSource.includes("scope: 'region'"), 'a region mark is its own scope')
+check(pickerSource.includes('function onRegionMove'), 'the drag draws a live band')
+check(source.includes("item.scope === 'region'"), 'the client knows how to describe a region row')
 check(pickerSource.includes('adjustments: mark.adjustments'), 'the picker reports the style adjustments')
 check(pickerSource.includes('comment: mark.comment'), 'the picker reports the comment')
 
@@ -626,20 +812,9 @@ check(
   'toolbar icon never floats on the body',
 )
 
-// Chips must live inside the composer card, as the first row above the text field.
-check(renderedPortals.length === 1, 'chip row mounts once', String(renderedPortals.length))
-const held = renderedPortals[0]
-if (held) {
-  check(held.node.parentNode === composerCard, 'chip row sits inside the composer card')
-  check(composerCard.children[0] === held.node, 'chip row leads the card, above the input')
-  const chipNodes = walk(await mount(held.el.type, held.el.props))
-  const chipText = chipNodes.map((node) => textOf(node)).join(' ')
-  const rowStyle = (chipNodes[0] && chipNodes[0].props && chipNodes[0].props.style) || {}
-  check(String(rowStyle.transition).includes('max-height'), 'the chip row animates its height instead of jumping', String(rowStyle.transition))
-  check(rowStyle.maxHeight === 96, 'the row starts collapsed to one line', String(rowStyle.maxHeight))
-check(rowStyle.overflow === 'visible', 'the row lets the hover × sit outside the pill', String(rowStyle.overflow))
-  check(chipText.includes(`<${items[0].tag}>`) || chipText.includes('button'), 'chip row lists the annotations', JSON.stringify(chipText))
-}
+// The picks live in the sentence itself now: nothing is mounted above the input any more, so
+// there is no second surface that could repeat them.
+check(renderedPortals.length === 0, 'nothing is mounted above the composer', String(renderedPortals.length))
 const toolbarButton = pickButton
 check(toolbarButton !== undefined && typeof toolbarButton.click === 'function', 'toolbar icon renders a button')
 check(toolbarButton && toolbarButton.style.cursor === 'pointer', 'toolbar icon looks clickable')
