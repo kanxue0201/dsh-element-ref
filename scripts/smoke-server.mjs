@@ -5,12 +5,15 @@
  *   node scripts/smoke-server.mjs
  */
 import { createServer, request } from 'node:http'
-import { readFileSync as readText } from 'node:fs'
+import { readFileSync as readText, writeFileSync as writeText } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join as joinPath } from 'node:path'
 
-// Keep the host log tiny for this run so the trim can be observed.
+// Keep this run's log in a file of its own: the real one is what a live failure is read from, and
+// trimming it down for a test would throw that away. The limit stays tiny so the trim is observable.
+process.env.DSH_ELEMENT_REF_LOG = joinPath(tmpdir(), 'dsh-element-ref-smoke.log')
 process.env.DSH_ELEMENT_REF_LOG_LIMIT = '4'
+writeText(process.env.DSH_ELEMENT_REF_LOG, '')
 
 import { apply, inject, name } from '../lib/index.js'
 
@@ -530,8 +533,9 @@ check(
 await postDraft({ draftId: 'two-instances', remove: true })
 for (const dispose of effectsB.reverse()) dispose()
 
-// The host log is a debugging aid; it must not grow without bound.
-const hostLogFile = joinPath(tmpdir(), 'dsh-element-ref-host.log')
+// The host log is a debugging aid; it must not grow without bound. (This run's log only: see the
+// DSH_ELEMENT_REF_LOG override at the top of the file.)
+const hostLogFile = process.env.DSH_ELEMENT_REF_LOG
 for (let i = 0; i < 6; i += 1) {
   await fetch(`${base}/element-ref/collect`, {
     method: 'POST',

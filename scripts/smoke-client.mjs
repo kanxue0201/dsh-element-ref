@@ -370,6 +370,36 @@ check(
   'an emptied editor spends the round exactly once',
 )
 check(clientSource.includes('function stripAllMarkers'), 'clearing the round clears the sentence too')
+// --- a pick waits for its composer before it degrades to plain text ----------------------
+check(clientSource.includes('const CHIP_GRACE_MS = 2000'), 'a named conversation waits for its own chip rail')
+check(clientSource.includes("beacon('chip-wait'"), 'the wait is on the record')
+check(clientSource.includes("beacon('chip-degrade'"), 'the degrade is on the record too')
+check(clientSource.includes("if (placed === 'wait') continue"), 'waiting does not spend one of the three attempts')
+check(
+  clientSource.includes("if (!key || key === NEW_TASK_KEY) return insertMarker(item) ? 'text' : false"),
+  'an unnamed composer degrades at once instead of holding the draft empty',
+)
+// --- spans are counted in the draft's own units, where a chip is one character -----------
+check(clientSource.includes('function draftUnitWalk'), 'the composer is counted in draft units')
+check(clientSource.includes('function draftLengthIn'), 'the end of the draft is measured, not assumed')
+check(
+  clientSource.includes("String(editable.tagName || '').toUpperCase() === 'TEXTAREA'"),
+  'a textarea is measured by its value, which is already made of draft units',
+)
+check(clientSource.includes('for (const ref of refs) chipGrace.delete(ref)'), 'a sent round forgets its waits')
+check(clientSource.includes("hasAttribute('data-composer-chip')"), 'a chip counts as one character, never as its label')
+check(
+  !clientSource.includes('Math.min(at, snapshot.draft.length)'),
+  'a rebuilt span no longer measures the clipboard projection',
+)
+// --- taking one marker out must not take the chips beside it with it ---------------------
+check(clientSource.includes('function findMarkerSpan'), 'a marker is located in the composer itself')
+check(clientSource.includes('function spliceMarker'), 'and spliced out on its own span')
+check(clientSource.includes("beacon('marker-splice'"), 'the splice reports what it did')
+check(
+  clientSource.indexOf('if (spliceMarker(wanted)) return true') > 0,
+  'the splice comes before the whole draft rewrite',
+)
 check(!clientSource.includes('defaultLead'), 'the auto-written prompt is gone')
 check(!clientSource.includes('按这条批注改'), 'the canned sentence is gone')
 check(clientSource.includes('async function discardItem'), 'a chip can be dropped on its own')
