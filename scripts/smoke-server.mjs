@@ -545,6 +545,13 @@ for (let i = 0; i < 6; i += 1) {
 }
 const logLines = readText(hostLogFile, 'utf8').split('\n').filter(Boolean).length
 check(logLines <= 6, 'the host log is trimmed instead of growing forever', logLines)
+// The file is the only record that survives a restart, so the families a wrong pick is diagnosed
+// from have to reach it: the chip rail, the seat, the owner, and the two newest reports.
+const hostSource = readText(new URL('../lib/index.js', import.meta.url), 'utf8')
+check(
+  hostSource.includes('|^hero-|^marker-splice$'),
+  'the host log keeps the hero bridge and the marker splice reports',
+)
 
 for (const { dispose } of effects.reverse()) dispose()
 check(routes.size === 0, 'effects dispose their routes', routes.size)

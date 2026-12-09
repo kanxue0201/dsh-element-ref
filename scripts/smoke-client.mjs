@@ -336,9 +336,10 @@ check(!seats.some((seat) => seat.indexOf('sidebar.right.pane') === 0), 'no sideb
 const bodies = registrations.filter((row) => row.definition)
 check(bodies.every((row) => typeof row.Body === 'function'), 'every slot registration has a component')
 check(!seats.includes('conversation.session.header.utilities'), 'no conversation header button any more')
+const AREA_SLOTS = ['conversation.composer.dock', 'conversation.hero.options', 'conversation.user.text.node']
 check(
-  bodies.every((row) => row.definition.name === 'conversation.composer.dock' || row.definition.name === 'conversation.user.text.node'),
-  'the plugin only registers the dock and the transcript card',
+  bodies.every((row) => AREA_SLOTS.includes(row.definition.name)),
+  'the plugin only registers the two composer seats and the transcript card',
   JSON.stringify(bodies.map((row) => row.definition.name)),
 )
 check(registrations.some((row) => row.userTextRule && row.userTextRule.id === 'element-ref'), 'the transcript learns the wire marker')
@@ -370,6 +371,43 @@ check(
   'an emptied editor spends the round exactly once',
 )
 check(clientSource.includes('function stripAllMarkers'), 'clearing the round clears the sentence too')
+// --- the hero composer names its own conversation ----------------------------------------
+// The app paints the id on the area that holds the composer and draws no session slot there,
+// so the pick has to read the id off the page before it can reach for a chip verb.
+check(clientSource.includes('data-conversation-session'), 'the composer area itself says which conversation it is')
+check(
+  clientSource.indexOf('const areaId = areaSessionId(card)') < clientSource.indexOf('seat = card.querySelector'),
+  'the area wins over a seat marker inside the card',
+)
+check(
+  clientSource.includes("lower === 'undefined' || lower === 'null'"),
+  'a stringified empty id is not a conversation',
+)
+check(clientSource.includes("conversation.hero.options"), 'the hero row gets its own seat')
+check(
+  clientSource.includes("beacon('hero-bridge'"),
+  'a build without that slot reports itself instead of failing the plugin',
+)
+// The id lookup is not the only documented route to a Session scope: a binding carries the very
+// ctx the app passes around, and a task opened a moment ago may answer only that one.
+check(
+  clientSource.includes("via = 'binding'"),
+  'a session that the id lookup cannot reach is still reached through its binding',
+)
+check(
+  /try \{ actx = sessions\.scope\(sessionId\) \|\| undefined \} catch \(error\) \{ actx = undefined \}/.test(clientSource),
+  'a throwing id lookup still lets the binding route try',
+)
+// The face asks its own editor for the caret, so a pick lands in a composer that never mounted a
+// seat (the hero row). The actions a seat captured stay as the fallback only.
+check(clientSource.includes('capture: () => {'), 'the face can note its own insertion point')
+check(
+  clientSource.indexOf("let captureVia = 'face'") < clientSource.indexOf("captureVia = 'actions'") &&
+    clientSource.indexOf('face.capture()') < clientSource.indexOf("captureVia = 'actions'"),
+  'the face is asked before the seat-captured actions',
+)
+check(!clientSource.includes("why: 'no-actions'"), 'a composer without captured actions still gets a chip')
+check(clientSource.includes("beacon('chip-span', { ok: true, via: captureVia"), 'the capture route is on the record')
 // --- a pick waits for its composer before it degrades to plain text ----------------------
 check(clientSource.includes('const CHIP_GRACE_MS = 2000'), 'a named conversation waits for its own chip rail')
 check(clientSource.includes("beacon('chip-wait'"), 'the wait is on the record')
@@ -807,6 +845,59 @@ globalThis.document = {
 }
 globalThis.setInterval = () => 0
 globalThis.clearInterval = () => {}
+
+// --- which conversation a pick belongs to, decided the way the app decides it --------------
+// A brand-new task draws no session slot around the hero composer, so the area itself is the
+// only honest source. These are the DOM shapes a pick can meet, in the order it must prefer them.
+const { visibleOwner, areaSessionId } = plugin.__test
+const areaNode = fakeElement('div')
+areaNode.setAttribute('data-conversation-session', 'sess-abc')
+const seatMarker = fakeElement('span')
+seatMarker.setAttribute('data-element-ref', 'seat')
+seatMarker.setAttribute('data-session', 'sess-seat')
+const originalClosest = composerCard.closest
+const originalInCard = composerCard.querySelector
+composerCard.closest = (selector) => (selector === '[data-conversation-session]' ? areaNode : null)
+composerCard.querySelector = () => seatMarker
+const painted = visibleOwner()
+check(
+  painted.from === 'area' && painted.sessionId === 'sess-abc',
+  'the id painted on the composer area is the one a pick uses',
+)
+check(
+  areaSessionId(composerCard) === 'sess-abc',
+  'the area answers with the conversation it belongs to',
+)
+areaNode.setAttribute('data-conversation-session', 'undefined')
+check(areaSessionId(composerCard) === '', 'a stringified empty id is not a conversation')
+check(
+  visibleOwner().from === 'seat' && visibleOwner().sessionId === 'sess-seat',
+  'without a usable area id the seat marker still names the conversation',
+)
+delete areaNode.getAttribute
+check(visibleOwner().from === 'seat', 'an area without the attribute falls through to the seat')
+composerCard.querySelector = () => null
+const unmarked = visibleOwner()
+check(
+  unmarked.from === 'no-seat' && unmarked.key === 'new-task',
+  'a composer with no id anywhere is the unnamed task, never the last conversation',
+)
+// Seats for other conversations stay mounted behind the visible one; that must not make this
+// nameless composer belong to whichever session answered last.
+const originalAll = globalThis.document.querySelectorAll
+globalThis.document.querySelectorAll = (selector) => (String(selector).includes('data-element-ref="seat"')
+  ? [seatMarker, seatMarker, seatMarker]
+  : originalAll.call(globalThis.document, selector))
+const behindSeats = visibleOwner()
+check(
+  behindSeats.from === 'no-seat' && behindSeats.key === 'new-task',
+  'a seat elsewhere never adopts a nameless composer',
+)
+globalThis.document.querySelectorAll = originalAll
+composerCard.closest = originalClosest
+composerCard.querySelector = originalInCard
+if (originalClosest === undefined) delete composerCard.closest
+if (originalInCard === undefined) delete composerCard.querySelector
 
 // apply() mounts the toolbar icon; a second ctx object drives that path on purpose.
 plugin.apply({
