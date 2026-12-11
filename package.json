@@ -1,6 +1,6 @@
 {
   "name": "dsh-element-ref",
-  "version": "0.12.3",
+  "version": "0.13.0",
   "description": "点一下网页上的元素，写下要改什么，模型就改那一块。",
   "type": "module",
   "main": "lib/index.js",

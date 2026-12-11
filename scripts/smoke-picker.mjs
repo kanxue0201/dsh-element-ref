@@ -1074,5 +1074,61 @@ check(source.indexOf('.cp.out,.menu.out,.toast.out') !== -1, 'the fade-out share
 check(source.indexOf('showSurface(bubble)') !== -1 && source.indexOf('hideSurface(panel)') !== -1, 'both surfaces go through the motion helpers')
 check(source.indexOf('SURFACE_MS = 150') !== -1, 'the exit waits for the 150ms animation before hiding')
 
+// --- a confirmed pin with no ask stays put, and the next pick is the next pin ------------
+// "This spot" is a legitimate annotation: ✓ publishes it even with an empty comment. Only the
+// unconfirmed placeholder may follow the next click; a confirmed pin must not be retargeted.
+const blankPinsBefore = nowByClass('mark').length
+const rootBlank = makeNode('body')
+const firstBlank = makeNode('div')
+firstBlank.textContent = '第一个空白批注'
+firstBlank._rect = { left: 80, top: 500, right: 280, bottom: 560, width: 200, height: 60, x: 80, y: 500 }
+const secondBlank = makeNode('div')
+secondBlank.textContent = '第二个空白批注'
+secondBlank._rect = { left: 320, top: 600, right: 520, bottom: 660, width: 200, height: 60, x: 320, y: 600 }
+const thirdBlank = makeNode('div')
+thirdBlank.textContent = '第三个空白批注'
+thirdBlank._rect = { left: 560, top: 700, right: 760, bottom: 760, width: 200, height: 60, x: 560, y: 700 }
+rootBlank.appendChild(firstBlank)
+rootBlank.appendChild(secondBlank)
+rootBlank.appendChild(thirdBlank)
+const blankPinTop = (index) => {
+  const node = nowByClass('mark')[index]
+  return node ? Math.round(parseFloat(node.style.top)) : NaN
+}
+pageClick(firstBlank)
+check(nowByClass('mark').length === blankPinsBefore + 1, 'a new empty pick is still one pin', String(nowByClass('mark').length))
+fire(nowByClass('ok')[0], 'click')
+flushTimers()
+pump()
+check(nowByClass('mark').length === blankPinsBefore + 1, 'confirming an empty pin keeps it', String(nowByClass('mark').length))
+pageClick(secondBlank)
+check(
+  nowByClass('mark').length === blankPinsBefore + 2,
+  'a confirmed empty pin no longer swallows the next pick',
+  String(nowByClass('mark').length),
+)
+check(blankPinTop(blankPinsBefore) === 489, 'the confirmed pin stays on its own element', String(blankPinTop(blankPinsBefore)))
+check(blankPinTop(blankPinsBefore + 1) === 589, 'the next pick becomes pin 2', String(blankPinTop(blankPinsBefore + 1)))
+check(
+  nowByClass('mark')[blankPinsBefore + 1].textContent === String(blankPinsBefore + 2),
+  'the second empty pin carries the next number',
+  nowByClass('mark')[blankPinsBefore + 1].textContent,
+)
+fire(nowByClass('ok')[0], 'click')
+flushTimers()
+pump()
+// Reopening a confirmed empty pin (bubble open, nothing typed) and clicking elsewhere must
+// start the next pin instead of rewriting the confirmed one.
+pageClick(firstBlank)
+check(nowByClass('mark').length === blankPinsBefore + 2, 'reopening a confirmed pin adds nothing', String(nowByClass('mark').length))
+pageClick(thirdBlank)
+check(
+  nowByClass('mark').length === blankPinsBefore + 3,
+  'a reopened confirmed pin does not follow the next click',
+  String(nowByClass('mark').length),
+)
+check(blankPinTop(blankPinsBefore) === 489, 'the reopened pin keeps its element', String(blankPinTop(blankPinsBefore)))
+check(blankPinTop(blankPinsBefore + 2) === 689, 'the following pick is a new pin', String(blankPinTop(blankPinsBefore + 2)))
+
 process.stdout.write(failures === 0 ? '\nannotation picker: all checks passed\n' : `\nannotation picker: ${failures} check(s) failed\n`)
 if (failures > 0) process.exitCode = 1
