@@ -480,11 +480,14 @@ Object.defineProperty(panelComment, 'scrollHeight', {
   get: () => Math.max(36, parseInt(panelComment.style.height || '0', 10) || 0, Math.ceil(panelComment.value.length / 20) * 20 + 16),
 })
 panelComment.value = '长'.repeat(400)
+const panelMaxBefore = parseInt(panel.style.maxHeight, 10) || 0
 fire(panelComment, 'input', { target: panelComment })
 check(parseInt(panelComment.style.height, 10) >= 150, 'a long comment grows the box', String(panelComment.style.height))
+check((parseInt(panel.style.maxHeight, 10) || 0) > panelMaxBefore, 'the panel grows with the comment so the property rows keep their height', String(panel.style.maxHeight))
 panelComment.value = '短'
 fire(panelComment, 'input', { target: panelComment })
 check(parseInt(panelComment.style.height, 10) === 36, 'a shorter comment shrinks the box back', String(panelComment.style.height))
+check((parseInt(panel.style.maxHeight, 10) || 0) <= panelMaxBefore, 'the panel settles back once the comment is short again', String(panel.style.maxHeight))
 panelComment.value = '这几行字再大一点，顺便换个颜色'
 fire(panelComment, 'input', { target: panelComment })
 const rows = nodes().filter((node) => String(node.className || '').indexOf('row') === 0)
