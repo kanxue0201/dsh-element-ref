@@ -707,24 +707,35 @@ check(thumb.style.transform === 'translate3d(0,143px,0)', 'the thumb rests at th
 fieldsScroll.scrollHeight = 100
 fire(fieldsScroll, 'scroll')
 check(fieldsBar.className === 'xbar', 'the scrollbar hides again once everything fits', fieldsBar.className)
-// --- 鼠标停在属性区上时，滚轮滚的是属性区，不会把浏览的页面一起滚走 -------------------
+// --- 滚轮先交给浏览器（原生滚动最丝滑），只有滚动被外层吃掉时才自己接管 ------------------
 const wheelPanel = byClass('panel')[0]
 fieldsScroll.scrollHeight = 460
 fieldsScroll.clientHeight = 100
 fieldsScroll.scrollTop = 0
 let swallowed = 0
-fire(wheelPanel, 'wheel', { target: fieldsScroll, deltaY: 120, deltaMode: 0, preventDefault() { swallowed += 1 } })
-check(fieldsScroll.scrollTop === 120 && swallowed === 1, 'a wheel over the fields scrolls the fields instead of the page',
+const wheel = (extra) => fire(wheelPanel, 'wheel', Object.assign({
+  target: fieldsScroll, deltaY: 120, deltaMode: 0, preventDefault() { swallowed += 1 },
+}, extra))
+wheel()
+check(fieldsScroll.scrollTop === 0 && swallowed === 0, 'the first wheel is left to the browser instead of being jumped by hand',
   `${fieldsScroll.scrollTop} / ${swallowed}`)
-fire(wheelPanel, 'wheel', { target: fieldsScroll, deltaY: -500, deltaMode: 0 })
+wheel()
+check(swallowed === 0, 'the second wheel still trusts the browser')
+wheel()
+check(fieldsScroll.scrollTop === 120 && swallowed === 1, 'three wheels in a row that move nothing make the picker take the wheel over',
+  `${fieldsScroll.scrollTop} / ${swallowed}`)
+wheel()
+check(fieldsScroll.scrollTop === 240, 'once taken over the fields keep scrolling', String(fieldsScroll.scrollTop))
+wheel({ deltaY: -500 })
 check(fieldsScroll.scrollTop === 0, 'the fields stop at the top instead of bouncing past it', String(fieldsScroll.scrollTop))
-fire(wheelPanel, 'wheel', { target: byClass('pcomment')[0], deltaY: 120, deltaMode: 0 })
+wheel({ target: byClass('pcomment')[0] })
 check(fieldsScroll.scrollTop === 0, 'a wheel over the comment box leaves the fields alone', String(fieldsScroll.scrollTop))
 fieldsScroll.scrollHeight = 100
-fire(wheelPanel, 'wheel', { target: fieldsScroll, deltaY: 120, deltaMode: 0 })
+wheel()
 check(fieldsScroll.scrollTop === 0, 'when everything fits the wheel is left to the page', String(fieldsScroll.scrollTop))
 fieldsScroll.scrollHeight = 0
 fieldsScroll.scrollTop = 0
+check(source.includes('wheelWatch.scrolls') && source.includes('wheelWatch.manual'), 'a scroll event from the browser keeps the picker from taking the wheel over')
 check(source.indexOf('if (inScrollBar(event.target)) return') !== -1, 'pressing the scrollbar does not start dragging the panel')
 // The slider glyph sits left of the text, so the comment box is the section's second child.
 check(byClass('pcomment')[0] === cardNode.children[0].children[1], 'the comment box sits on top of the card')
