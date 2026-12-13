@@ -570,6 +570,9 @@ check(oneText.includes('只修改下面这一个元素'), 'scoped request limits
 check(oneText.includes('<button class="cta">Go Pro</button>'), 'scoped request carries the element snapshot')
 check(oneText.includes('src/components/Pricing.tsx:42:9'), 'scoped request carries the source clue')
 check(oneText.trimEnd().endsWith('修改要求：'), 'request leaves a place for the user requirement')
+const bareText = buildPrompt({ ...items[0], requirement: '', comment: '', adjustments: {} }, false)
+check(bareText.includes('我的要求：未填写（仅标记元素）'), 'a bare pick says the ask was left blank', bareText.slice(-120))
+check(!buildPrompt({ ...items[0], requirement: '标题再大一点' }, false).includes('未填写（仅标记元素）'), 'a written ask is never marked blank')
 
 const styleOnly = buildPrompt(items[0], true)
 check(styleOnly.includes('只调整下面这个元素的视觉样式'), 'style-only variant')

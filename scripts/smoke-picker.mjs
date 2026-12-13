@@ -619,15 +619,15 @@ check(byClass('pcomment')[0] === cardNode.children[0].children[0], 'the comment 
 check(byClass('pgrip').length === 1, 'the element row carries its drag grip')
 check(source.indexOf('prefers-color-scheme: dark') !== -1, 'the card follows the system dark theme')
 check(source.indexOf('.phead{cursor:grab}') !== -1, 'the whole element row is the drag handle')
-check(source.indexOf('savePanelButton.disabled = !dirty') !== -1, 'an untouched card keeps its confirm grey')
-check(byClass('psave')[0].disabled === true, 'save stays grey and disabled while nothing has changed')
+check(source.indexOf('savePanelButton.disabled = false') !== -1, 'an untouched card can still be confirmed')
+check(byClass('psave')[0].disabled === false, 'save is armed even while nothing has changed')
 const footButtons = byClass('btn').map((node) => node.textContent).filter(Boolean)
 check(footButtons.includes('取消') && footButtons.includes('✓'), 'the panel foot is cancel and confirm', JSON.stringify(footButtons))
 const cancelRows = nodes().filter((node) => String(node.className || '').indexOf('row') === 0)
 const cancelColor = cancelRows.filter((row) => row.children[0].textContent === '文本颜色').pop().children[1].children[0].children[1]
 cancelColor.value = '#00ff00'
 fire(cancelColor, 'input', { target: cancelColor })
-check(byClass('psave')[0].disabled === false, 'save arms once a style has changed')
+check(byClass('psave')[0].disabled === false, 'save stays armed after a style change')
 
 // Editing the text value is also a change: the save button has to come back without the
 // picker having to be re-armed.
@@ -1052,8 +1052,8 @@ const regionDrafts = drafts.slice(beforeRegion).filter((body) => body && body.sc
 check(regionDrafts.length >= 1, 'confirming with no comment publishes the Shift+click region', JSON.stringify(drafts.slice(beforeRegion).map((d) => d && d.scope)))
 check(regionDrafts.length > 0 && regionDrafts[0].tag === 'region', 'the Shift+click draft is a region, not a bare element', JSON.stringify(regionDrafts[0] && regionDrafts[0].tag))
 
-// --- panel: Codex layout, system theme, grey ✓ until something is edited ----------------------
-check(source.indexOf('savePanelButton.disabled = !dirty') !== -1, 'an untouched panel keeps its ✓ grey and disabled')
+// --- panel: Codex layout, system theme, ✓ always clickable ------------------------------------
+check(source.indexOf('savePanelButton.disabled = false') !== -1, 'an untouched panel keeps its ✓ clickable')
 check(source.indexOf('.phead{cursor:grab}') !== -1 && source.indexOf('panelGrip') !== -1, 'the whole element row drags the panel, grip included')
 check(source.indexOf('prefers-color-scheme: dark') !== -1, 'the panel follows the system dark theme')
 check(source.indexOf('panel.appendChild(panelCommentWrap)') !== -1, 'the comment box sits above the element row')
@@ -1163,6 +1163,26 @@ check(
 )
 check(blankPinTop(blankPinsBefore) === 489, 'the reopened pin keeps its element', String(blankPinTop(blankPinsBefore)))
 check(blankPinTop(blankPinsBefore + 2) === 689, 'the following pick is a new pin', String(blankPinTop(blankPinsBefore + 2)))
+
+// --- the panel's own ✓ publishes a bare pick, with no comment and no restyle -----------------
+// "Look at this element" is a legitimate message: the chip still names what was picked, so the
+// panel ✓ must not be gated on the user editing something first.
+const beforePanelConfirm = drafts.length
+const rootPanelConfirm = makeNode('body')
+const panelConfirmTarget = makeNode('strong')
+panelConfirmTarget.textContent = '只看不改'
+panelConfirmTarget._rect = { left: 80, top: 800, right: 280, bottom: 840, width: 200, height: 40, x: 80, y: 800 }
+rootPanelConfirm.appendChild(panelConfirmTarget)
+pageClick(panelConfirmTarget)
+fire(nowByClass('iconBtn')[0], 'click')
+check(nowByClass('psave')[0].disabled === false, 'opening an untouched panel keeps its ✓ armed', String(nowByClass('psave')[0].disabled))
+fire(nowByClass('psave')[0], 'click')
+flushTimers()
+pump()
+const bareDrafts = drafts.slice(beforePanelConfirm).filter((body) => body && body.scope === 'element')
+const bareDraft = bareDrafts.filter((body) => body.tag === 'strong').pop()
+check(Boolean(bareDraft), 'the untouched panel ✓ publishes the bare pick', JSON.stringify(drafts.slice(beforePanelConfirm).map((d) => d && d.tag)))
+check(Boolean(bareDraft) && !String(bareDraft.comment || '').trim(), 'the bare annotation carries no comment', JSON.stringify(bareDraft && bareDraft.comment))
 
 process.stdout.write(failures === 0 ? '\nannotation picker: all checks passed\n' : `\nannotation picker: ${failures} check(s) failed\n`)
 if (failures > 0) process.exitCode = 1
