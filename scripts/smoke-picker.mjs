@@ -641,8 +641,49 @@ fire(byClass('iconBtn')[0], 'click')
 check(byClass('trash').length === 0, 'the panel has no remove button')
 // --- the card follows the reference layout: comment, draggable element row, fields, foot ---
 const cardNode = byClass('panel')[0]
-const cardOrder = cardNode.children.map((child) => child.className)
+// The card's own scrollbar hangs off the card too; it is not one of the four stacked sections.
+const cardOrder = cardNode.children.filter((child) => child.className.indexOf('xbar') === -1).map((child) => child.className)
 check(cardOrder.join('|') === 'pcsection|phead|pscroll|pfoot', 'the card is comment, element row, fields, foot', JSON.stringify(cardOrder))
+// --- the scrollbars are real buttons and thumbs, not a skin on the browser's scrollbar ---------
+check(source.indexOf('.pscroll::-webkit-scrollbar-button') === -1 && source.indexOf('.pcomment::-webkit-scrollbar-button') === -1
+  && source.indexOf('.cinput::-webkit-scrollbar-button') === -1, 'the comment boxes and the fields bring no painted-on arrow buttons')
+check(source.includes(`'.xbar.show{display:flex}'`) && source.includes(`'.xbtn:hover{`), 'the scrollbar is drawn from its own elements and reacts to the pointer')
+check(byClass('xbar').length === 3, 'the fields, the panel comment and the bubble comment each carry one', String(byClass('xbar').length))
+const fieldsBar = byClass('xbar').find((bar) => bar.className === 'xbar')
+check(fieldsBar !== undefined, 'a scrollbar that has nothing to scroll stays hidden')
+const fieldsScroll = byClass('pscroll')[0]
+const arrowDown = fieldsBar.children[2]
+const thumb = fieldsBar.children[1].children[0]
+check(arrowDown.tagName === 'BUTTON' && fieldsBar.children[0].tagName === 'BUTTON', 'the arrows are real buttons')
+fieldsScroll._rect = { left: 40, top: 60, right: 360, bottom: 280, width: 320, height: 220, x: 40, y: 60 }
+fieldsScroll.scrollHeight = 300
+fieldsScroll.clientHeight = 100
+fieldsScroll.scrollTop = 100
+fire(fieldsScroll, 'scroll')
+check(fieldsBar.className === 'xbar show', 'a scrollable box shows its scrollbar', fieldsBar.className)
+check(thumb.style.height === '67px' && thumb.style.top === '66.5px', 'the thumb size and place follow how much of the content is hidden',
+  `${thumb.style.height} / ${thumb.style.top}`)
+check(fieldsBar.style.height === '220px' && fieldsBar.style.left === '310px', 'the scrollbar hugs the right edge of the box it scrolls',
+  `${fieldsBar.style.left} / ${fieldsBar.style.height}`)
+fire(arrowDown, 'pointerdown', { clientY: 70 })
+check(fieldsScroll.scrollTop === 148, 'pressing the lower arrow scrolls the box down', String(fieldsScroll.scrollTop))
+for (const handler of windowListeners.pointerup || []) handler({})
+check(fieldsBar.children[0].className.indexOf(' off') === -1 && arrowDown.className.indexOf(' off') === -1, 'an arrow that can still scroll is live')
+fieldsScroll.scrollTop = 0
+fire(fieldsScroll, 'scroll')
+check(fieldsBar.children[0].className.indexOf(' off') !== -1, 'the arrow at the end of the content dims')
+fieldsScroll.scrollTop = 300
+fire(fieldsScroll, 'scroll')
+check(arrowDown.className.indexOf(' off') !== -1, 'the lower arrow dims once the bottom is reached')
+fire(arrowDown, 'pointerdown', { clientY: 70 })
+for (const handler of windowListeners.pointerup || []) handler({})
+check(fieldsScroll.scrollTop <= 200, 'the arrow never scrolls the box past the end of its content', String(fieldsScroll.scrollTop))
+fieldsScroll.scrollHeight = 100
+fire(fieldsScroll, 'scroll')
+check(fieldsBar.className === 'xbar', 'the scrollbar hides again once everything fits', fieldsBar.className)
+fieldsScroll.scrollHeight = 0
+fieldsScroll.scrollTop = 0
+check(source.indexOf('if (inScrollBar(event.target)) return') !== -1, 'pressing the scrollbar does not start dragging the panel')
 // The slider glyph sits left of the text, so the comment box is the section's second child.
 check(byClass('pcomment')[0] === cardNode.children[0].children[1], 'the comment box sits on top of the card')
 check(byClass('pcicon').length === 1 && byClass('pcicon')[0] === cardNode.children[0].children[0], 'the comment box carries the slider glyph on its left')
