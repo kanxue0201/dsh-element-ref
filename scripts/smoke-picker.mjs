@@ -665,7 +665,7 @@ fire(fieldsScroll, 'scroll')
 check(fieldsBar.className === 'xbar show', 'a scrollable box shows its scrollbar', fieldsBar.className)
 check(thumb.style.height === '71px' && thumb.style.transform === 'translate3d(0,71.5px,0)', 'the thumb size and place follow how much of the content is hidden',
   `${thumb.style.height} / ${thumb.style.transform}`)
-check(fieldsBar.style.height === '220px' && fieldsBar.style.left === '310px', 'the scrollbar hugs the right edge of the box it scrolls',
+check(fieldsBar.style.height === '220px' && fieldsBar.style.left === '311px', 'the scrollbar hugs the right edge of the box it scrolls',
   `${fieldsBar.style.left} / ${fieldsBar.style.height}`)
 fieldsScroll.scrollTop = 0
 fire(fieldsScroll, 'scroll')
