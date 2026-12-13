@@ -573,6 +573,10 @@ check(oneText.trimEnd().endsWith('修改要求：'), 'request leaves a place for
 const bareText = buildPrompt({ ...items[0], requirement: '', comment: '', adjustments: {} }, false)
 check(bareText.includes('我的要求：未填写（仅标记元素）'), 'a bare pick says the ask was left blank', bareText.slice(-120))
 check(!buildPrompt({ ...items[0], requirement: '标题再大一点' }, false).includes('未填写（仅标记元素）'), 'a written ask is never marked blank')
+const bareRegion = buildPrompt({ ...items[0], scope: 'region', tag: 'region', requirement: '', comment: '', adjustments: {} }, false)
+check(bareRegion.includes('我的要求：未填写（仅标记区域）'), 'a bare region is named as a region', bareRegion.slice(-120))
+const barePage = buildPrompt({ ...items[0], scope: 'page', tag: 'page', requirement: '', comment: '', adjustments: {} }, false)
+check(barePage.includes('我的要求：未填写（仅标记页面）'), 'a bare page is named as a page', barePage.slice(-120))
 
 const styleOnly = buildPrompt(items[0], true)
 check(styleOnly.includes('只调整下面这个元素的视觉样式'), 'style-only variant')
