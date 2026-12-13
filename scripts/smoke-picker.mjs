@@ -529,6 +529,29 @@ fire(undoBtn, 'click')
 check(paragraph.style._store['border-radius'] === undefined, 'undo puts the page value back', String(paragraph.style._store['border-radius']))
 check(radiusInput.value === '0', 'undo restores the number too', radiusInput.value)
 check(undoBtn.style.display === 'none', 'undo hides again after reverting', String(undoBtn.style.display))
+// Opacity and colour used to keep their reset button hanging after a revert (the opacity
+// closure threw on an `opts` it never received). The row must go clean, not just the page.
+const opacityRow = rows.find((row) => row.children[0].textContent === 'Opacity')
+const opacityCtl = opacityRow.children[1]
+const opacityInput = opacityCtl.children[0]
+const opacityUndo = opacityCtl.children[opacityCtl.children.length - 1]
+opacityInput.value = '0.5'
+fire(opacityInput, 'input', { target: opacityInput })
+check(cssText().indexOf('opacity:0.5') !== -1, 'opacity edits preview on the page', cssText())
+check(opacityUndo.style.display === 'flex', 'a changed opacity shows its undo', String(opacityUndo.style.display))
+fire(opacityUndo, 'click')
+check(cssText().indexOf('opacity') === -1, 'undoing opacity puts the page value back', cssText())
+check(opacityInput.value === '1', 'undo restores the opacity number', opacityInput.value)
+check(opacityUndo.style.display === 'none', 'the opacity undo hides again', String(opacityUndo.style.display))
+const colorCtl = colorRow.children[1]
+const colorUndo = colorCtl.children[colorCtl.children.length - 1]
+check(String(colorUndo.className) === 'undoBtn' && colorUndo.style.display === 'flex', 'the colour row shows its undo', String(colorUndo.style.display))
+fire(colorUndo, 'click')
+check(cssText().indexOf('color:#ff0000') === -1, 'undoing a colour puts the page value back', cssText())
+check(colorUndo.style.display === 'none', 'the colour undo hides again', String(colorUndo.style.display))
+// Keep the colour adjustment around: a later check reads it back from the report.
+colorInput.value = '#ff0000'
+fire(colorInput, 'input', { target: colorInput })
 // 内边距 / 外边距：四个框各带一个撤销，只在该边被改过时出现。
 const padGroup = nodes().filter((node) => String(node.className || '').indexOf('sidesGroup') === 0)[0]
 check(!!padGroup, 'the panel carries the padding group')
