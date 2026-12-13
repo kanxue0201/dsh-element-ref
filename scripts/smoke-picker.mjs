@@ -644,40 +644,38 @@ const cardNode = byClass('panel')[0]
 // The card's own scrollbar hangs off the card too; it is not one of the four stacked sections.
 const cardOrder = cardNode.children.filter((child) => child.className.indexOf('xbar') === -1).map((child) => child.className)
 check(cardOrder.join('|') === 'pcsection|phead|pscroll|pfoot', 'the card is comment, element row, fields, foot', JSON.stringify(cardOrder))
-// --- the scrollbars are real buttons and thumbs, not a skin on the browser's scrollbar ---------
+// --- the scrollbars are real thumbs, not a skin on the browser's scrollbar -------------------
 check(source.indexOf('.pscroll::-webkit-scrollbar-button') === -1 && source.indexOf('.pcomment::-webkit-scrollbar-button') === -1
-  && source.indexOf('.cinput::-webkit-scrollbar-button') === -1, 'the comment boxes and the fields bring no painted-on arrow buttons')
-check(source.includes(`'.xbar.show{display:flex}'`) && source.includes(`'.xbtn:hover{`), 'the scrollbar is drawn from its own elements and reacts to the pointer')
+  && source.indexOf('.cinput::-webkit-scrollbar-button') === -1 && source.indexOf('.xbtn') === -1,
+  'the comment boxes and the fields bring no arrow buttons')
+check(source.includes(`'.xbar.show{display:flex}'`) && source.includes(`'.xthumb:hover,.xthumb.drag{`), 'the scrollbar is drawn from its own elements and reacts to the pointer')
 check(byClass('xbar').length === 3, 'the fields, the panel comment and the bubble comment each carry one', String(byClass('xbar').length))
 const fieldsBar = byClass('xbar').find((bar) => bar.className === 'xbar')
-check(fieldsBar !== undefined, 'a scrollbar that has nothing to scroll stays hidden')
+check(fieldsBar !== undefined && fieldsBar.children.length === 1 && fieldsBar.children[0].className === 'xtrack', 'a scrollbar that has nothing to scroll stays hidden')
 const fieldsScroll = byClass('pscroll')[0]
-const arrowDown = fieldsBar.children[2]
-const thumb = fieldsBar.children[1].children[0]
-check(arrowDown.tagName === 'BUTTON' && fieldsBar.children[0].tagName === 'BUTTON', 'the arrows are real buttons')
+const fieldsTrack = fieldsBar.children[0]
+const thumb = fieldsTrack.children[0]
+check(thumb.className === 'xthumb', 'the scrollbar is a track with one thumb and no arrows')
 fieldsScroll._rect = { left: 40, top: 60, right: 360, bottom: 280, width: 320, height: 220, x: 40, y: 60 }
 fieldsScroll.scrollHeight = 300
 fieldsScroll.clientHeight = 100
 fieldsScroll.scrollTop = 100
 fire(fieldsScroll, 'scroll')
 check(fieldsBar.className === 'xbar show', 'a scrollable box shows its scrollbar', fieldsBar.className)
-check(thumb.style.height === '67px' && thumb.style.top === '66.5px', 'the thumb size and place follow how much of the content is hidden',
+check(thumb.style.height === '71px' && thumb.style.top === '71.5px', 'the thumb size and place follow how much of the content is hidden',
   `${thumb.style.height} / ${thumb.style.top}`)
 check(fieldsBar.style.height === '220px' && fieldsBar.style.left === '310px', 'the scrollbar hugs the right edge of the box it scrolls',
   `${fieldsBar.style.left} / ${fieldsBar.style.height}`)
-fire(arrowDown, 'pointerdown', { clientY: 70 })
-check(fieldsScroll.scrollTop === 148, 'pressing the lower arrow scrolls the box down', String(fieldsScroll.scrollTop))
-for (const handler of windowListeners.pointerup || []) handler({})
-check(fieldsBar.children[0].className.indexOf(' off') === -1 && arrowDown.className.indexOf(' off') === -1, 'an arrow that can still scroll is live')
 fieldsScroll.scrollTop = 0
 fire(fieldsScroll, 'scroll')
-check(fieldsBar.children[0].className.indexOf(' off') !== -1, 'the arrow at the end of the content dims')
-fieldsScroll.scrollTop = 300
+check(thumb.style.top === '0px', 'the thumb rests at the top of the track', thumb.style.top)
+fieldsTrack._rect = { top: 0, height: 214 }
+fire(fieldsTrack, 'pointerdown', { target: fieldsTrack, clientY: 107 })
+check(Math.abs(fieldsScroll.scrollTop - 100) < 1, 'clicking the middle of the track scrolls to the middle of the content', String(fieldsScroll.scrollTop))
+fire(fieldsTrack, 'pointerdown', { target: fieldsTrack, clientY: 400 })
 fire(fieldsScroll, 'scroll')
-check(arrowDown.className.indexOf(' off') !== -1, 'the lower arrow dims once the bottom is reached')
-fire(arrowDown, 'pointerdown', { clientY: 70 })
-for (const handler of windowListeners.pointerup || []) handler({})
-check(fieldsScroll.scrollTop <= 200, 'the arrow never scrolls the box past the end of its content', String(fieldsScroll.scrollTop))
+check(fieldsScroll.scrollTop === 200, 'clicking below the track never scrolls the box past the end of its content', String(fieldsScroll.scrollTop))
+check(thumb.style.top === '143px', 'the thumb rests at the bottom of the track', thumb.style.top)
 fieldsScroll.scrollHeight = 100
 fire(fieldsScroll, 'scroll')
 check(fieldsBar.className === 'xbar', 'the scrollbar hides again once everything fits', fieldsBar.className)
