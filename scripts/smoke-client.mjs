@@ -263,7 +263,7 @@ check(source.includes("const wireOrder = wireCut < 0 ? refId : refId.slice(0, wi
 check(source.includes("const order = prefix ? prefix[1] : (/^\\d+$/.test(wireOrder) ? wireOrder : '')"), 'a lone card takes its number from the wire')
 check(source.includes('capturePage({'), 'the crop comes from the webview itself')
 check(source.includes('const fullPage = item.scope'), 'regions and elements are shot as the whole viewport, Codex style')
-check(source.includes('overlayHidden(true,'), 'the full-page shot keeps the pin and frame but drops the bubble')
+check(source.includes('overlayHidden(true,') && source.includes("(fullPage ? 'true' : 'false')"), 'the shot tells the picker to keep the annotation on a full page and hide everything on a crop')
 check(source.includes('if (!rect || rect.width < 4 || rect.height < 4)'), 'a zero-size element is not photographed')
 // 切标签页 ≠ 用户走开了：每个标签页各记一份开关。切走时图标变灰但脚本与标号留着，
 // 切回来恢复；只有「被开着的那一页自己刷新」才作废那一轮。

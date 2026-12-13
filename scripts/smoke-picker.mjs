@@ -733,6 +733,40 @@ check(Boolean(regionDraft) && typeof regionDraft.text === 'string', 'a region ro
 
 // --- 站点自定义选取目标（data-dsh-annotation-container / data-dsh-annotatable）-----------
 const api = fakeWindow.__DSH_ELEMENT_REF__
+
+// --- 整页截图：悬停框/标签不进图，每个 pin 留一圈虚线框 -------------------------------
+const shotStyle = shadow.children.find((node) => String(node.tagName).toLowerCase() === 'style')
+const shotCss = String(shotStyle && shotStyle.textContent)
+check(shotCss.includes(':host(.shot-marks) .outline'), 'the shot hides the hover outline from the picture')
+check(shotCss.includes(':host(.shot-marks) .tag'), 'the shot hides the hover tag from the picture')
+check(shotCss.includes('.shotFrame'), 'a dashed shot frame is part of the overlay style')
+// fake DOM 的 classList 只是个数组；overlayHidden 用 classList.add/remove，这里补个最小实现。
+host.classList.add = (name) => {
+  const parts = String(host.className || '').split(/\s+/).filter(Boolean)
+  if (!parts.includes(name)) parts.push(name)
+  host.className = parts.join(' ')
+}
+host.classList.remove = (name) => {
+  host.className = String(host.className || '').split(/\s+/).filter((part) => part && part !== name).join(' ')
+}
+// overlayHidden 用两帧等合成器画完；测试里把 rAF 收进 timers 队列，手动冲两次。
+globalThis.requestAnimationFrame = (fn) => { timers.push(fn); return timers.length }
+const shotPending = api.overlayHidden(true, true)
+check(host.className.split(/\s+/).includes('shot-marks'), 'taking a shot puts the overlay in shot-marks mode', host.className)
+check(markers().length === 3, 'the shot keeps all three pins in the picture', String(markers().length))
+const shotFrames = byClass('shotFrame')
+check(shotFrames.length === 1, 'every element pin keeps one dashed frame in the shot', String(shotFrames.length))
+const shotBoxes = shotFrames.map((node) => [node.style.left, node.style.top, node.style.width, node.style.height].join(','))
+check(shotBoxes[0] === '298px,198px,404px,64px', 'an element frame wraps the element with the 2px air the hover outline has', shotBoxes[0])
+check(byClass('regionBox')[0].style.display === 'block', 'the drawn region keeps its own box in the shot', byClass('regionBox')[0].style.display)
+flushTimers()
+flushTimers()
+check((await shotPending) === true, 'the picker reports when the compositor has painted the shot')
+check((await api.overlayHidden(false)) === true, 'restoring the page acknowledges the shot')
+check(byClass('shotFrame').length === 0, 'restoring the page drops the shot frames', String(byClass('shotFrame').length))
+check(!host.className.split(/\s+/).includes('shot-marks'), 'the shot-marks mode is gone with the frames', host.className)
+delete globalThis.requestAnimationFrame
+
 const card = makeNode('article')
 card.setAttribute('data-dsh-annotation-container', '')
 const chart = makeNode('svg')
