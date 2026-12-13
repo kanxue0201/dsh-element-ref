@@ -292,6 +292,15 @@ const ctx = {
   effect(factory) {
     return factory()
   },
+  get(name) {
+    if (name !== 'inputTriggers') return undefined
+    return {
+      registerSource(source) {
+        registrations.push({ referenceSource: source })
+        return () => {}
+      },
+    }
+  },
   slots: {
     inject(seat, factory) {
       registrations.push({ seat })
@@ -336,15 +345,45 @@ check(!seats.some((seat) => seat.indexOf('sidebar.right.pane') === 0), 'no sideb
 const bodies = registrations.filter((row) => row.definition)
 check(bodies.every((row) => typeof row.Body === 'function'), 'every slot registration has a component')
 check(!seats.includes('conversation.session.header.utilities'), 'no conversation header button any more')
-const AREA_SLOTS = ['conversation.composer.dock', 'conversation.hero.options', 'conversation.user.text.node']
+const AREA_SLOTS = ['conversation.composer.dock', 'conversation.hero.options', 'conversation.user.text.node', 'sidebar.right.tab.menu.item']
 check(
   bodies.every((row) => AREA_SLOTS.includes(row.definition.name)),
-  'the plugin only registers the two composer seats and the transcript card',
+  'the plugin only registers the two composer seats, the transcript card and the browser tab menu entry',
   JSON.stringify(bodies.map((row) => row.definition.name)),
 )
 check(registrations.some((row) => row.userTextRule && row.userTextRule.id === 'element-ref'), 'the transcript learns the wire marker')
 check(registrations.every((row) => !row.sidebarTab), 'the plugin registers no tab of its own')
 check(JSON.stringify(plugin.inject) === JSON.stringify(['slots', 'sidebarRight', 'uiConversation']), 'declares its services', JSON.stringify(plugin.inject))
+
+// --- 0.3 native surfaces: browser tab menu, chip navigation, honest web build --------------
+check(source.includes("'sidebar.right.tab.menu.item'"), 'the legacy tab menu seat is still served for older versions')
+check(source.includes("ctx.get('contextMenus')"), 'the 0.3 action channel is preferred when the service is up')
+check(source.includes('function installTabMenu'), 'the menu entry goes through a seat or the action channel, not DOM patching')
+check(source.includes('function nativeMenuItemClass'), 'the fallback row borrows the native item styling')
+check(source.includes('openReference:'), 'a chip click is a navigation request, not a new pick')
+check(source.includes('function installChipClick'), 'the chip click is also caught without the app hook')
+check(source.includes("closest('[data-composer-chip=\"element\"]')"), 'the click fallback only claims our own chips')
+check(source.includes("beacon('chip-click'"), 'the fallback reports that it handled the click')
+check(source.includes('data-element-ref-card'), 'the transcript pill can be clicked back to the page')
+check(source.includes('const REVEAL_SCRIPT'), 'revealing scrolls the element into view and outlines it')
+check(source.includes("beacon('arm', { path: 'no-frame', webFrame: hasBrowserFrame() })"), 'the web build explains why picking cannot start')
+check(source.includes('[{ params: { url: address } }'), 'opening the browser tab prefers the 0.3 parameter shape')
+
+const referenceSource = registrations.find((row) => row.referenceSource)
+check(!!referenceSource, 'the @element source is registered with the trigger service')
+
+const tabMenuRow = registrations.find((row) => row.definition && row.definition.name === 'sidebar.right.tab.menu.item')
+check(!!tabMenuRow, 'the tab menu entry is registered', JSON.stringify(registrations.filter((row) => row.definition).map((row) => row.definition.name)))
+check(tabMenuRow && tabMenuRow.definition.id === 'dsh-element-ref:tab-menu', 'the entry has a namespaced id')
+const TabMenuPick = tabMenuRow && tabMenuRow.Body
+check(typeof TabMenuPick === 'function', 'the tab menu entry has a component')
+check(TabMenuPick({ tab: { kind: 'conversation' } }) === null, 'the entry only appears for the browser tab')
+let tabDismissed = 0
+const tabItem = TabMenuPick({ tab: { kind: 'browser' }, dismiss: () => { tabDismissed += 1 } })
+check(tabItem && tabItem.props && tabItem.props.role === 'menuitem' && tabItem.props.type === 'button', 'the entry is a native menu item')
+check(tabItem && tabItem.props.children === '拾取元素', 'the entry says what it does')
+tabItem.props.onClick({ stopPropagation() {} })
+check(tabDismissed === 1, 'choosing the entry closes the menu')
 
 // --- chips belong to the conversation they were picked in --------------------------------
 const clientSource = source
@@ -973,6 +1012,58 @@ frames.length = 0
 toolbarButton.click()
 for (let i = 0; i < 3; i += 1) await new Promise((resolve) => setImmediate(resolve))
 check(registrations.some((row) => row.opened === 'browser'), 'toolbar icon opens the sidebar browser when none is open', JSON.stringify(registrations.filter((row) => row.opened)))
+
+// A chip carries a stable ref, and clicking it is handled by the trigger service: the installed
+// source must answer "yes, I took it" once the picker seat is up (it was installed by the second
+// apply above, together with the page-side reveal helper).
+const chipSource = registrations.find((row) => row.referenceSource && row.referenceSource.openReference)
+check(!!chipSource, 'the @element source exposes a chip-click hook')
+check(
+  chipSource && chipSource.referenceSource.openReference({}, { ref: 'el-abc' }) === true,
+  'clicking a chip asks the page to reveal that element',
+)
+check(
+  chipSource && chipSource.referenceSource.openReference({}, { ref: '' }) === false,
+  'a chip without a ref is left alone',
+)
+
+// DSH 0.3 draws context menus from registered actions (keyboard navigation, theme, separators
+// are all native). When that service is up the entry must be an action, not a hand-drawn row.
+const menuContributions = []
+const tabSeatBefore = registrations.filter((row) => row.seat === 'sidebar.right.tab.menu.item').length
+plugin.apply({
+  effect(factory) { return factory() },
+  slots: ctx.slots,
+  sidebarRight: ctx.sidebarRight,
+  sidebarRightTabs: ctx.sidebarRightTabs,
+  get(name) {
+    if (name !== 'contextMenus') return undefined
+    return {
+      registeredKinds: ['tab', 'file'],
+      register(contribution) {
+        menuContributions.push(contribution)
+        return () => {}
+      },
+    }
+  },
+})
+const tabAction = menuContributions.find((row) => row.target === 'tab')
+check(!!tabAction, 'the tab menu is registered as a native action when the service is up')
+check(tabAction && tabAction.id === 'dsh-element-ref:tab-pick', 'the action has a namespaced id')
+const browserActions = tabAction ? tabAction.resolve({ sessionId: 's1', paneId: 'p1', tab: { id: 't1', kind: 'browser' } }) : []
+check(
+  browserActions.length === 1 && browserActions[0].label === '拾取元素',
+  'the action names the pick',
+  JSON.stringify(browserActions),
+)
+check(browserActions[0] && browserActions[0].separatorBefore === true, 'the action sits behind a native divider')
+check(browserActions[0] && typeof browserActions[0].run === 'function', 'the action can start a round')
+const otherActions = tabAction ? tabAction.resolve({ tab: { kind: 'conversation' } }) : []
+check(otherActions.length === 0, 'other tab kinds get no action')
+check(
+  registrations.filter((row) => row.seat === 'sidebar.right.tab.menu.item').length === tabSeatBefore,
+  'the action route never double-draws a custom row',
+)
 
 process.stdout.write(failures === 0 ? '\ninterface half: all checks passed\n' : `\ninterface half: ${failures} check(s) failed\n`)
 process.exitCode = failures === 0 ? 0 : 1
