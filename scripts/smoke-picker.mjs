@@ -462,6 +462,9 @@ check(bubble().style.display === 'none', 'confirming the second pin clears the w
 
 // --- style panel: open on the first pin, change a colour, save ----------------------
 pageClick(paragraph)
+// The page's own opacity can be fractional: the panel must show it and undo must go back to
+// it, not to a rounded integer (0.6 used to come back as 1).
+COMPUTED.opacity = '0.6'
 const tweak = byClass('iconBtn')[0]
 check(!!tweak, 'the pill has the adjust button')
 fire(tweak, 'click')
@@ -541,8 +544,9 @@ check(cssText().indexOf('opacity:0.5') !== -1, 'opacity edits preview on the pag
 check(opacityUndo.style.display === 'flex', 'a changed opacity shows its undo', String(opacityUndo.style.display))
 fire(opacityUndo, 'click')
 check(cssText().indexOf('opacity') === -1, 'undoing opacity puts the page value back', cssText())
-check(opacityInput.value === '1', 'undo restores the opacity number', opacityInput.value)
+check(opacityInput.value === '0.6', 'undo restores the fractional page opacity, not a rounded integer', opacityInput.value)
 check(opacityUndo.style.display === 'none', 'the opacity undo hides again', String(opacityUndo.style.display))
+COMPUTED.opacity = '1'
 const colorCtl = colorRow.children[1]
 const colorUndo = colorCtl.children[colorCtl.children.length - 1]
 check(String(colorUndo.className) === 'undoBtn' && colorUndo.style.display === 'flex', 'the colour row shows its undo', String(colorUndo.style.display))
