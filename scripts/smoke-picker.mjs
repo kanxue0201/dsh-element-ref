@@ -679,6 +679,22 @@ check(thumb.style.top === '143px', 'the thumb rests at the bottom of the track',
 fieldsScroll.scrollHeight = 100
 fire(fieldsScroll, 'scroll')
 check(fieldsBar.className === 'xbar', 'the scrollbar hides again once everything fits', fieldsBar.className)
+// --- 鼠标停在属性区上时，滚轮滚的是属性区，不会把浏览的页面一起滚走 -------------------
+const wheelPanel = byClass('panel')[0]
+fieldsScroll.scrollHeight = 460
+fieldsScroll.clientHeight = 100
+fieldsScroll.scrollTop = 0
+let swallowed = 0
+fire(wheelPanel, 'wheel', { target: fieldsScroll, deltaY: 120, deltaMode: 0, preventDefault() { swallowed += 1 } })
+check(fieldsScroll.scrollTop === 120 && swallowed === 1, 'a wheel over the fields scrolls the fields instead of the page',
+  `${fieldsScroll.scrollTop} / ${swallowed}`)
+fire(wheelPanel, 'wheel', { target: fieldsScroll, deltaY: -500, deltaMode: 0 })
+check(fieldsScroll.scrollTop === 0, 'the fields stop at the top instead of bouncing past it', String(fieldsScroll.scrollTop))
+fire(wheelPanel, 'wheel', { target: byClass('pcomment')[0], deltaY: 120, deltaMode: 0 })
+check(fieldsScroll.scrollTop === 0, 'a wheel over the comment box leaves the fields alone', String(fieldsScroll.scrollTop))
+fieldsScroll.scrollHeight = 100
+fire(wheelPanel, 'wheel', { target: fieldsScroll, deltaY: 120, deltaMode: 0 })
+check(fieldsScroll.scrollTop === 0, 'when everything fits the wheel is left to the page', String(fieldsScroll.scrollTop))
 fieldsScroll.scrollHeight = 0
 fieldsScroll.scrollTop = 0
 check(source.indexOf('if (inScrollBar(event.target)) return') !== -1, 'pressing the scrollbar does not start dragging the panel')
@@ -1244,6 +1260,10 @@ panelConfirmTarget._rect = { left: 80, top: 800, right: 280, bottom: 840, width:
 rootPanelConfirm.appendChild(panelConfirmTarget)
 pageClick(panelConfirmTarget)
 fire(nowByClass('iconBtn')[0], 'click')
+// --- 元素贴着视口底部时，面板改挂到元素上方，而不是被视口底边压扁 ---------------------
+const lowTop = Number.parseFloat(byClass('panel')[0].style.top)
+check(lowTop < 800 && lowTop <= 900 - 8 - 244,
+  'a panel for an element near the bottom opens above it with usable room', String(lowTop))
 check(nowByClass('psave')[0].disabled === false, 'opening an untouched panel keeps its ✓ armed', String(nowByClass('psave')[0].disabled))
 fire(nowByClass('psave')[0], 'click')
 flushTimers()
