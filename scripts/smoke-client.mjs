@@ -207,6 +207,40 @@ if (!loaded) {
   fn(globalThis.window, globalThis.navigator)
 }
 check(loaded !== null, 'bundle registers a factory', loaded && loaded.id)
+// A hot update deletes the old factory and re-arrives the same script, so registration must run
+// again. A plain replay instead meets the loader's duplicate rejection: that is a no-op here, while
+// a real failure still has to announce itself.
+{
+  const replayBoxes = []
+  const replayDocument = {
+    body: { appendChild(node) { replayBoxes.push(node) } },
+    createElement: () => ({ style: {}, setAttribute() {}, textContent: '' }),
+  }
+  let replayed = 0
+  const replayWindow = {
+    __ModuleLoader__: {
+      load() {
+        replayed += 1
+        throw new Error('client-modules: duplicate factory registration for "dsh-element-ref" (bundle executed twice without invalidate?)')
+      },
+    },
+  }
+  new Function('window', 'document', 'navigator', source)(replayWindow, replayDocument, {})
+  check(replayed === 1, 'a re-arrival hands the registration to the loader again')
+  check(replayBoxes.length === 0, 'the loader\'s duplicate rejection is a no-op, not a boot error')
+
+  const failedBoxes = []
+  const failedDocument = {
+    body: { appendChild(node) { failedBoxes.push(node) } },
+    createElement: () => ({ style: {}, setAttribute() {}, textContent: '' }),
+  }
+  new Function('window', 'document', 'navigator', source)(
+    { __ModuleLoader__: { load() { throw new Error('boom') } } },
+    failedDocument,
+    {},
+  )
+  check(failedBoxes.length === 1, 'a real boot failure still reports itself')
+}
 check(source.includes("postJson('/clear'"), 'the dock close button clears the round on the host')
 check(source.includes('cancelRound'), 'clearing the round is one named step')
 check(source.includes('clearAll'), 'the page is asked to drop its pins directly')
