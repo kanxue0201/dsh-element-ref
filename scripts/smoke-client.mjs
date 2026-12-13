@@ -234,6 +234,9 @@ check(source.includes('function cardMarkup'), 'each chip rides into the draft as
 check(source.includes('function ElementRefCard'), 'a user-text node paints the marker as a block, so the sentence falls on its own line')
 check(source.includes("ctx.slots.inject('conversation.user.text.node'"), 'the block is registered in the transcript, not in the composer')
 check(source.includes('function syncDraft'), 'one step keeps the sentence and the host rows in step')
+check(source.includes('const orphanMarkerSeen = new Map()'), 'a chip restored from a saved draft is matched against the ledger')
+check(source.includes('if (store.loaded) {') && source.includes('for (const row of draftMarkers(text))'), 'a marker with no row left takes its chip back out')
+check(source.includes('orphanMarkerSeen.clear()'), 'switching conversations forgets the orphan count')
 check(source.includes('function insertAtCaret(text)'), 'a pick is typed into the sentence where the user is')
 check(source.includes("beacon('draft-insert'"), 'a marker that landed is reported')
 check(!source.includes('installSendBridge'), 'the send bridge is gone: the app owns its own button')
@@ -503,7 +506,7 @@ check(
 )
 
 // --- prompt assembly, the only thing a send can produce -------------------------------
-const { buildPrompt, buildFinalPrompt, chipTipText, detectSpanOf, chipOccurrenceOf } = plugin.__test
+const { buildPrompt, buildFinalPrompt, chipTipText, detectSpanOf, chipOccurrenceOf, orphanMarkersIn } = plugin.__test
 check(
   chipTipText({ requirement: '把按钮改成蓝色', comment: 'ignored' }) === '把按钮改成蓝色',
   'a hovering chip reveals the note the user wrote',
@@ -533,6 +536,33 @@ check(
 check(
   chipOccurrenceOf([{ source: 'element', ref: '1~draft-a' }], 'draft-x') === undefined,
   'a ref with no chip on screen deletes nothing',
+)
+// --- a chip restored by the app's draft, with no ledger row left behind it --------------
+const orphanSeen = new Map()
+const orphanDraft = '@[<p> 1](dsh-element:1~gone) 和 @[<h1> 2](dsh-element:2~live)'
+const liveOnly = (ref) => ref === 'live'
+check(
+  orphanMarkersIn(orphanDraft, liveOnly, orphanSeen, 4).length === 0,
+  'a marker with no row waits a few ticks before its chip is taken out',
+)
+check(
+  orphanMarkersIn(orphanDraft, liveOnly, orphanSeen, 4).length === 0
+    && orphanMarkersIn(orphanDraft, liveOnly, orphanSeen, 4).length === 0
+    && JSON.stringify(orphanMarkersIn(orphanDraft, liveOnly, orphanSeen, 4)) === '["gone"]',
+  'the fourth tick hands the lost chip to the cleanup',
+)
+check(orphanSeen.size === 0, 'the counter forgets a chip it just dropped')
+check(
+  orphanMarkersIn(orphanDraft, () => true, orphanSeen, 4).length === 0 && orphanSeen.size === 0,
+  'a row that is still in the ledger keeps its chip and resets the count',
+)
+check(
+  orphanMarkersIn('@[<p> 1](dsh-element:1) 和 @[<p> 2](dsh-element:9)', () => false, orphanSeen, 1).length === 0,
+  'a marker without a ref is left to the old rail, never guessed',
+)
+check(
+  JSON.stringify(orphanMarkersIn('@[<p> 1](dsh-element:9~dead)', () => false, orphanSeen, 1)) === '["dead"]',
+  'a one-tick wait drops the chip at once when no guard is needed',
 )
 const oneText = buildPrompt(items[0], false)
 check(oneText.includes('#plan-pro > button.cta'), 'scoped request names the selector')
