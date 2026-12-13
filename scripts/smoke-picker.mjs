@@ -714,8 +714,8 @@ check(markers().length === 3, 'the click that ends a drag does not pin twice', S
 flushTimers()
 pump()
 check(drafts.filter((entry) => entry.scope === 'region' && !entry.remove).length === 0, 'a fresh region waits for the confirm', JSON.stringify(drafts.map((entry) => entry.scope)))
-// 评论气泡在框的上方（框顶 120 - 气泡高 44 - 间距 10 = 66），而不是压在框里。
-check(bubble().style.display === 'flex' && bubble().style.top === '66px' && bubble().style.left === '100px', 'the comment pill sits above the region box', bubble().style.top + ',' + bubble().style.left)
+// 评论气泡在框的下方（框底 260 + 间距 10 = 270），内容变多时继续向下长，不往上顶。
+check(bubble().style.display === 'flex' && bubble().style.top === '270px' && bubble().style.left === '100px', 'the comment pill sits below the region box', bubble().style.top + ',' + bubble().style.left)
 const regionBoxes = byClass('regionBox')
 check(regionBoxes.length === 1 && regionBoxes[0].style.display === 'block', 'a region keeps a visible box after the drag', JSON.stringify(regionBoxes.map((node) => node.style.display)))
 check(regionBoxes[0] && regionBoxes[0].style.left === '100px' && regionBoxes[0].style.top === '120px' && regionBoxes[0].style.width === '220px' && regionBoxes[0].style.height === '140px', 'the box sits exactly on the dragged rectangle', [regionBoxes[0].style.left, regionBoxes[0].style.top, regionBoxes[0].style.width, regionBoxes[0].style.height].join(','))
