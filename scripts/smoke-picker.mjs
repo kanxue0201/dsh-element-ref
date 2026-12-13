@@ -649,6 +649,7 @@ check(source.indexOf('.pscroll::-webkit-scrollbar-button') === -1 && source.inde
   && source.indexOf('.cinput::-webkit-scrollbar-button') === -1 && source.indexOf('.xbtn') === -1,
   'the comment boxes and the fields bring no arrow buttons')
 check(source.includes(`'.xbar.show{display:flex}'`) && source.includes(`'.xthumb:hover,.xthumb.drag{`), 'the scrollbar is drawn from its own elements and reacts to the pointer')
+check(source.includes('paintThumb(state)') && source.includes('.xthumb{position:absolute;top:0;') && source.includes('if (scroll - client !== m.range)'), 'a scroll repaints the thumb from cached sizes and only re-measures when the content size changed')
 check(byClass('xbar').length === 3, 'the fields, the panel comment and the bubble comment each carry one', String(byClass('xbar').length))
 const fieldsBar = byClass('xbar').find((bar) => bar.className === 'xbar')
 check(fieldsBar !== undefined && fieldsBar.children.length === 1 && fieldsBar.children[0].className === 'xtrack', 'a scrollbar that has nothing to scroll stays hidden')
@@ -662,20 +663,20 @@ fieldsScroll.clientHeight = 100
 fieldsScroll.scrollTop = 100
 fire(fieldsScroll, 'scroll')
 check(fieldsBar.className === 'xbar show', 'a scrollable box shows its scrollbar', fieldsBar.className)
-check(thumb.style.height === '71px' && thumb.style.top === '71.5px', 'the thumb size and place follow how much of the content is hidden',
-  `${thumb.style.height} / ${thumb.style.top}`)
+check(thumb.style.height === '71px' && thumb.style.transform === 'translate3d(0,71.5px,0)', 'the thumb size and place follow how much of the content is hidden',
+  `${thumb.style.height} / ${thumb.style.transform}`)
 check(fieldsBar.style.height === '220px' && fieldsBar.style.left === '310px', 'the scrollbar hugs the right edge of the box it scrolls',
   `${fieldsBar.style.left} / ${fieldsBar.style.height}`)
 fieldsScroll.scrollTop = 0
 fire(fieldsScroll, 'scroll')
-check(thumb.style.top === '0px', 'the thumb rests at the top of the track', thumb.style.top)
+check(thumb.style.transform === 'translate3d(0,0px,0)', 'the thumb rests at the top of the track', thumb.style.transform)
 fieldsTrack._rect = { top: 0, height: 214 }
 fire(fieldsTrack, 'pointerdown', { target: fieldsTrack, clientY: 107 })
 check(Math.abs(fieldsScroll.scrollTop - 100) < 1, 'clicking the middle of the track scrolls to the middle of the content', String(fieldsScroll.scrollTop))
 fire(fieldsTrack, 'pointerdown', { target: fieldsTrack, clientY: 400 })
 fire(fieldsScroll, 'scroll')
 check(fieldsScroll.scrollTop === 200, 'clicking below the track never scrolls the box past the end of its content', String(fieldsScroll.scrollTop))
-check(thumb.style.top === '143px', 'the thumb rests at the bottom of the track', thumb.style.top)
+check(thumb.style.transform === 'translate3d(0,143px,0)', 'the thumb rests at the bottom of the track', thumb.style.transform)
 fieldsScroll.scrollHeight = 100
 fire(fieldsScroll, 'scroll')
 check(fieldsBar.className === 'xbar', 'the scrollbar hides again once everything fits', fieldsBar.className)
