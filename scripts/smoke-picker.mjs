@@ -473,6 +473,20 @@ check(panelComment.value === '这几行字再大一点', 'the panel comment mirr
 panelComment.value = '这几行字再大一点，顺便换个颜色'
 fire(panelComment, 'input', { target: panelComment })
 check(commentInput.value === '这几行字再大一点，顺便换个颜色', 'editing in the panel writes back to the pill', String(commentInput.value))
+// A textarea's scrollHeight never drops below its own current height, so the fit must reset
+// the height before it measures — otherwise pasting a shorter text over a longer one leaves
+// the box tall with a blank area underneath.
+Object.defineProperty(panelComment, 'scrollHeight', {
+  get: () => Math.max(36, parseInt(panelComment.style.height || '0', 10) || 0, Math.ceil(panelComment.value.length / 20) * 20 + 16),
+})
+panelComment.value = '长'.repeat(400)
+fire(panelComment, 'input', { target: panelComment })
+check(parseInt(panelComment.style.height, 10) >= 150, 'a long comment grows the box', String(panelComment.style.height))
+panelComment.value = '短'
+fire(panelComment, 'input', { target: panelComment })
+check(parseInt(panelComment.style.height, 10) === 36, 'a shorter comment shrinks the box back', String(panelComment.style.height))
+panelComment.value = '这几行字再大一点，顺便换个颜色'
+fire(panelComment, 'input', { target: panelComment })
 const rows = nodes().filter((node) => String(node.className || '').indexOf('row') === 0)
 check(rows.length === 12, 'the panel lists every basic control', String(rows.length))
 const labels = rows.map((row) => row.children[0].textContent)
@@ -615,7 +629,9 @@ check(byClass('trash').length === 0, 'the panel has no remove button')
 const cardNode = byClass('panel')[0]
 const cardOrder = cardNode.children.map((child) => child.className)
 check(cardOrder.join('|') === 'pcsection|phead|pscroll|pfoot', 'the card is comment, element row, fields, foot', JSON.stringify(cardOrder))
-check(byClass('pcomment')[0] === cardNode.children[0].children[0], 'the comment box sits on top of the card')
+// The slider glyph sits left of the text, so the comment box is the section's second child.
+check(byClass('pcomment')[0] === cardNode.children[0].children[1], 'the comment box sits on top of the card')
+check(byClass('pcicon').length === 1 && byClass('pcicon')[0] === cardNode.children[0].children[0], 'the comment box carries the slider glyph on its left')
 check(byClass('pgrip').length === 1, 'the element row carries its drag grip')
 check(source.indexOf('prefers-color-scheme: dark') !== -1, 'the card follows the system dark theme')
 check(source.indexOf('.phead{cursor:grab}') !== -1, 'the whole element row is the drag handle')
