@@ -50,7 +50,12 @@ function makeNode(tagName) {
     tagName: String(tagName || 'div').toUpperCase(),
     id: '',
     className: '',
-    classList: [],
+    // fake DOM 的 classList 是个数组；openMenu/overlayHidden 会调 add/remove，这里补最小实现。
+    classList: Object.assign([], {
+      add(name) { if (!this.includes(name)) this.push(name) },
+      remove(name) { const index = this.indexOf(name); if (index !== -1) this.splice(index, 1) },
+      contains(name) { return this.includes(name) },
+    }),
     children: [],
     attributes: {},
     listeners: {},
@@ -510,6 +515,31 @@ const labels = rows.map((row) => row.children[0].textContent)
 for (const label of ['文本', '文本颜色', '背景', 'Opacity', '字体', '字号', '字重', '边框圆角', '边框颜色', '边框宽度', '宽度', '高度']) {
   check(labels.includes(label), `panel row: ${label}`)
 }
+
+// 字体一栏可以直接打字（自由写 font-family），箭头只给常用字体；不写「当前（…）」。
+const fontRow = rows.find((row) => row.children[0].textContent === '字体')
+const fontCtl = fontRow.children[1]
+const fontInput = fontCtl.children[0]
+const fontCaret = fontCtl.children[1]
+check(fontInput.tagName === 'INPUT' && String(fontInput.className).includes('fontInp'), 'the font field is an editable input')
+check(String(fontInput.value).indexOf('当前') === -1, 'the font field shows the value itself, without a 当前 label', String(fontInput.value))
+check(fontInput.value === 'system-ui', 'the font field starts from the page value', String(fontInput.value))
+fontInput.value = 'Georgia, "Times New Roman", serif'
+fire(fontInput, 'input', { target: fontInput })
+check(cssText().indexOf('font-family:Georgia, "Times New Roman", serif') !== -1, 'typing a font stack applies it to the page', cssText())
+const fontUndo = fontCtl.children[fontCtl.children.length - 1]
+check(fontUndo.style.display === 'flex', 'the font row grows its undo after a manual font', String(fontUndo.style.display))
+fire(fontUndo, 'click')
+check(cssText().indexOf('font-family') === -1 && fontInput.value === 'system-ui', 'undo puts the page font back', `${cssText()} / ${fontInput.value}`)
+fire(fontCaret, 'click', { preventDefault() {}, stopPropagation() {} })
+const fontMenu = byClass('menu')[0]
+check(!!fontMenu, 'the caret opens the common-font list')
+const fontItems = fontMenu ? fontMenu.children.filter((node) => String(node.className || '').indexOf('menu-item') === 0) : []
+check(fontItems.length >= 5, 'the common-font list has entries', String(fontItems.length))
+if (fontItems.length) fire(fontItems[2], 'click', { preventDefault() {}, stopPropagation() {} })
+check(cssText().indexOf('font-family') !== -1 && fontInput.value.indexOf('PingFang') !== -1, 'picking from the list writes the font too', `${cssText()} / ${fontInput.value}`)
+fire(fontCtl.children[fontCtl.children.length - 1], 'click')
+check(cssText().indexOf('font-family') === -1 && fontInput.value === 'system-ui', 'undo after the list also returns to the page font', `${cssText()} / ${fontInput.value}`)
 
 const colorRow = rows.find((row) => row.children[0].textContent === '文本颜色')
 const colorInput = colorRow.children[1].children[0].children[1]
