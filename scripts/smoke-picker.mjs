@@ -488,6 +488,17 @@ panelComment.value = '短'
 fire(panelComment, 'input', { target: panelComment })
 check(parseInt(panelComment.style.height, 10) === 36, 'a shorter comment shrinks the box back', String(panelComment.style.height))
 check((parseInt(panel.style.maxHeight, 10) || 0) <= panelMaxBefore, 'the panel settles back once the comment is short again', String(panel.style.maxHeight))
+// The slider glyph beside the panel comment is the way back to the bubble: it folds the panel
+// and keeps what was typed.
+const foldButton = byClass('pcicon')[0]
+check(!!foldButton && foldButton.tagName === 'BUTTON', 'the slider glyph in the panel is a real button')
+panelComment.value = '保留这句话'
+fire(panelComment, 'input', { target: panelComment })
+fire(foldButton, 'click', { bubbles: true })
+check(bubble().style.display === 'flex' && panel.style.display === 'none', 'the slider button folds the panel back into the bubble')
+check(commentInput.value === '保留这句话', 'folding the panel keeps the comment', String(commentInput.value))
+fire(tweak, 'click')
+check(panel.style.display === 'flex' && panelComment.value === '保留这句话', 'the panel reopens with the same comment', String(panelComment.value))
 panelComment.value = '这几行字再大一点，顺便换个颜色'
 fire(panelComment, 'input', { target: panelComment })
 const rows = nodes().filter((node) => String(node.className || '').indexOf('row') === 0)
