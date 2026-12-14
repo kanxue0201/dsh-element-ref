@@ -174,9 +174,15 @@ const items = [{
   pickedAt: '2026-11-07T14:00:00.000Z',
 }]
 
+// Rounds the fake host is keeping open, served with every /items read.
+const ledger = { orders: {}, openBatches: {} }
 globalThis.fetch = async (url, options = {}) => {
   if (String(url).includes('/items')) {
-    return { ok: true, status: 200, json: async () => ({ items, seq: 1, endpoint: 'http://127.0.0.1:59276/element-ref' }) }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ items, seq: 1, endpoint: 'http://127.0.0.1:59276/element-ref', orders: { ...ledger.orders }, openBatches: { ...ledger.openBatches } }),
+    }
   }
   if (String(url).includes('/picker.js')) {
     return { ok: true, status: 200, text: async () => '/* picker source */' }
@@ -517,8 +523,8 @@ check(
 check(!clientSource.includes('defaultLead'), 'the auto-written prompt is gone')
 check(!clientSource.includes('按这条批注改'), 'the canned sentence is gone')
 check(clientSource.includes('async function discardItem'), 'a chip can be dropped on its own')
-check(clientSource.includes('const dropAbandonedRound = async () =>'), 'stopping the picker can end an unsent round')
-check(clientSource.includes("beacon('round-dropped'"), 'an abandoned round is reported')
+check(!clientSource.includes('dropAbandonedRound'), 'stopping the picker leaves unsent chips alone')
+check(clientSource.includes("beacon('restore-layer'"), 'the read-only pin layer reports what it drew')
 check(!clientSource.includes('function DockRow'), 'the old chip row is gone for good')
 check(!clientSource.includes('function mountDock'), 'nothing is mounted above the input any more')
 check(clientSource.includes('function installSessionSync()'), 'session bookkeeping runs without UI')
@@ -815,6 +821,11 @@ check(!regionText.includes('元素选择器：'), 'a region row has no selector'
 // --- the picker itself offers the annotation UI ---------------------------------------
 const pickerSource = await readFile(new URL('../lib/picker.js', import.meta.url), 'utf8')
 check(!pickerSource.includes('正在批注'), 'the picker has no floating bar: sending lives in the composer only')
+const clientPinApi = Number((clientSource.match(/const PICKER_API = (\d+)/) || [])[1] || 0)
+const servedPinApi = Number(/^\s*version:\s*(\d+)\s*,/m.exec(pickerSource)?.[1] || 0)
+check(clientPinApi > 0 && servedPinApi === clientPinApi, 'the served picker and the client speak the same pin API', `${servedPinApi} vs ${clientPinApi}`)
+check(!clientSource.includes("source.includes('正在批注')") && clientSource.includes('Number(served[1]) < PICKER_API'),
+  'a fresh picker is not mistaken for an outdated cached script')
 check(!pickerSource.includes("className = 'bar'"), 'the old bottom pill is gone')
 check(!pickerSource.includes('这一处怎么改'), 'picker no longer uses the single-pick card')
 for (const label of ['文本', '文本颜色', '背景', 'Opacity', '字体', '字号', '字重', '边框圆角', '边框颜色', '边框宽度', '宽度', '高度', '内边距', '外边距']) {
@@ -836,13 +847,21 @@ let injected = null
 let injectCount = 0
 let destroyed = 0
 const page = { armed: false }
+const PAGE_URL = 'https://example.test/'
 const frames = [{
+  getURL: () => PAGE_URL,
   getBoundingClientRect: () => ({ width: 900, height: 700, top: 40, left: 0, right: 1200 }),
   executeJavaScript(source) {
     // Every probe asks whether the page still holds a live picker, in one of two shapes: the
     // one-liner used before, or the ARMED_PROBE function that also understands older pickers.
     // The veto flag is poked before every injection; it is not an install.
     if (source.indexOf('__DSH_ELEMENT_REF_OFF__') !== -1) return Promise.resolve(true)
+    if (source === 'String(location.href)') return Promise.resolve(PAGE_URL)
+    // The restore pass reads what is installed as JSON. The stand-in page only ever runs the
+    // interactive picker, so report it that way.
+    if (source.indexOf('JSON.stringify({mode:') !== -1) {
+      return Promise.resolve(page.armed ? JSON.stringify({ mode: 'pick', installed: true, version: 149 }) : '')
+    }
     if (source.indexOf('!!') === 0) return Promise.resolve(page.armed)
     if (source.indexOf('typeof h.destroy') !== -1) return Promise.resolve(page.armed)
     if (source.indexOf('__DSH_ELEMENT_REF__.destroy') !== -1 || source.indexOf('h&&typeof h.destroy') !== -1) {
@@ -1065,6 +1084,17 @@ check(destroyed === 1 && injectCount === 1, 'toolbar icon toggles picking off', 
 check(page.armed === false, 'picking off leaves the page unarmed')
 check(toolbarButton.getAttribute('aria-pressed') === 'false', 'disarmed icon drops the pressed state')
 
+// Put a pending chip for this page in the ledger: turning picking off must not let the read-only
+// pin layer sneak back onto the page afterwards.
+items.push({ ref: 'el-tool-pin', order: 2, page: PAGE_URL, pageTitle: 'Example', selector: '#late', tag: 'p', text: 'late', session: '' })
+await plugin.__test.store.refresh()
+await plugin.__test.ensureRestoreLayers()
+check(
+  injectCount === 1 && destroyed === 1,
+  'turning picking off never redraws numbers on the page afterwards',
+  `inject=${injectCount} destroyed=${destroyed}`,
+)
+
 // The page can still be picking while our flag says off (a probe raced a reload). A press on the
 // grey icon then means "stop"; injecting is exactly what used to start it again.
 page.armed = true
@@ -1077,6 +1107,22 @@ check(
   'a grey icon pressed on a still-armed page stops it instead of starting it',
   `destroyed=${destroyed} inject=${injectCount} armed=${page.armed}`,
 )
+
+// Esc ends picking inside the page itself. The switch must notice, and the numbers must stay off
+// even though this page still has a pending chip.
+injectCount = 0
+toolbarButton.click()
+for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve))
+check(injectCount === 1 && page.armed, 'picking opens again after it was left', `inject=${injectCount} armed=${page.armed}`)
+page.armed = false
+await plugin.__test.ensureRestoreLayers()
+check(
+  injectCount === 1 && toolbarButton.getAttribute('aria-pressed') === 'false',
+  'leaving picking with Esc never brings the read-only numbers back',
+  `inject=${injectCount} pressed=${toolbarButton.getAttribute('aria-pressed')} armed=${page.armed}`,
+)
+items.pop()
+await plugin.__test.store.refresh()
 
 // Nothing open yet: pressing the icon brings the browser page up instead of failing.
 frames.length = 0
@@ -1135,6 +1181,260 @@ check(
   registrations.filter((row) => row.seat === 'sidebar.right.tab.menu.item').length === tabSeatBefore,
   'the action route never double-draws a custom row',
 )
+
+// --- chips are the record, page pins are only the picture --------------------------------
+{
+  const {
+    store, pageKeyOf, urlOfFrame, pickerRow, restorableRows, nextOrderFor, ensureRestoreLayers,
+    restoreLayers, restoreDismissed, visibleSessionId, frameForJob, announceOrder,
+  } = plugin.__test
+  const PAGE_ONE = 'https://one.test/page'
+  const PAGE_TWO = 'https://two.test/path?x=1'
+  const R = 'sess-r'
+  const restoredRows = [
+    {
+      ref: 'r-a1', order: 1, batch: 'rb1', scope: 'element', selector: '#a', page: PAGE_ONE, pageTitle: 'One',
+      name: '标题', requirement: '改 A', comment: '改 A', text: '原文', outerHTML: '<h1 id="a">原文</h1>',
+      screenshot: '/tmp/should-not-travel.png', styles: { color: 'rgb(0, 0, 0)' },
+      adjustments: { 文本: '新 A' }, cssAdjustments: { color: '#f00' }, session: R, receivedAt: '2026-12-14T10:00:00.000Z',
+    },
+    {
+      ref: 'r-b2', order: 2, batch: 'rb1', scope: 'element', selector: '#b', page: PAGE_TWO, pageTitle: 'Two',
+      requirement: '改 B', comment: '改 B', adjustments: {}, cssAdjustments: {}, session: R, receivedAt: '2026-12-14T10:00:01.000Z',
+    },
+    {
+      ref: 'r-a3', order: 3, batch: 'rb1', scope: 'region', selector: '', page: PAGE_ONE, pageTitle: 'One',
+      requirement: '这块留白太多', comment: '这块留白太多', pin: 'right-top',
+      regionPage: { left: 10, top: 20, width: 300, height: 120 }, adjustments: {}, cssAdjustments: {}, session: R, receivedAt: '2026-12-14T10:00:02.000Z',
+    },
+    { ref: 'r-other', order: 4, batch: 'rb9', page: PAGE_ONE, selector: '#x', requirement: '别处', session: 'sess-other' },
+    { ref: 'r-sent', order: 1, batch: 'rb0', page: PAGE_ONE, selector: '#old', requirement: '已经发走', session: R, spent: true },
+    { ref: 'r-elsewhere', order: 5, batch: 'rb1', page: 'https://one.test/other', selector: '#z', requirement: '另一页', session: R },
+  ]
+  items.splice(0, items.length, ...restoredRows)
+  ledger.orders = { rb1: 3 }
+  ledger.openBatches = { [R]: 'rb1' }
+  const restoreArea = fakeElement('div')
+  restoreArea.setAttribute('data-conversation-session', R)
+  composerCard.closest = (selector) => (selector === '[data-conversation-session]' ? restoreArea : null)
+  composerCard.querySelector = () => null
+  await store.refresh()
+  check(visibleSessionId() === R, 'the restore tests have a named conversation on screen', visibleSessionId())
+
+  check(
+    pageKeyOf(PAGE_TWO) === pageKeyOf('https://two.test/path/?x=1#section'),
+    'a page keeps its identity across a trailing slash and a #fragment',
+  )
+  check(pageKeyOf('https://one.test/page?tab=2') !== pageKeyOf(PAGE_ONE), 'query strings stay part of the identity')
+  check(urlOfFrame({ getURL: () => 'https://three.test/x' }) === 'https://three.test/x', 'a frame url is read from the webview', urlOfFrame({ getURL: () => 'https://three.test/x' }))
+  check(restorableRows('', R).length === 0, 'an unknown page draws nothing')
+  const oneRows = restorableRows(PAGE_ONE, R)
+  check(
+    oneRows.map((row) => row.ref).join(',') === 'r-a1,r-a3',
+    'only the pending chips of this page and this conversation are drawn',
+    JSON.stringify(oneRows.map((row) => row.ref)),
+  )
+  check(oneRows.map((row) => row.order).join(',') === '1,3', 'restored pins keep the chip numbers even with gaps')
+  check(restorableRows('https://one.test/page/', R).length === 2, 'a trailing slash still finds the page')
+  const slim = pickerRow(restoredRows[0])
+  check(
+    slim.ref === 'r-a1' && slim.order === 1 && slim.selector === '#a' && slim.requirement === '改 A'
+      && slim.adjustments['文本'] === '新 A' && slim.cssAdjustments.color === '#f00',
+    'the pin layer receives what it needs to draw and preview again',
+    JSON.stringify(slim),
+  )
+  check(
+    !('outerHTML' in slim) && !('screenshot' in slim) && !('styles' in slim) && !('text' in slim) && !('session' in slim),
+    'the pin layer never gets the screenshot, the styles or the full markup',
+    JSON.stringify(Object.keys(slim)),
+  )
+  const regionSlim = pickerRow(restoredRows[2])
+  check(
+    regionSlim.scope === 'region' && regionSlim.regionPage.width === 300 && regionSlim.pin === 'right-top',
+    'a region chip carries its rectangle again',
+    JSON.stringify(regionSlim),
+  )
+  check(nextOrderFor(R) === 4, 'the next pick of an open round continues after the host counter', nextOrderFor(R))
+  check(nextOrderFor('sess-x') === 0 && nextOrderFor('') === 0, 'a conversation without an open round starts from its own picker')
+
+  // A stand-in guest page: remembers which picker version is installed and what a boot asked it to draw.
+  function makeGuest(url) {
+    const state = { url, picker: null, injected: [], destroyed: 0, handlers: {}, calls: [] }
+    const frame = {
+      getURL: () => state.url,
+      getBoundingClientRect: () => ({ width: 900, height: 700, top: 40, left: 0, right: 1200, bottom: 740 }),
+      addEventListener(type, handler) { (state.handlers[type] || (state.handlers[type] = [])).push(handler) },
+      executeJavaScript(code) {
+        state.calls.push(code)
+        if (code.indexOf('JSON.stringify({mode:') !== -1) {
+          return Promise.resolve(state.picker ? JSON.stringify({ mode: state.picker.mode, installed: true, version: 149 }) : '')
+        }
+        if (code === 'String(location.href)') return Promise.resolve(state.url)
+        if (code.indexOf('__DSH_ELEMENT_REF__.destroy') !== -1) {
+          if (state.picker) {
+            state.destroyed += 1
+            state.lastDestroy = code
+            state.picker = null
+          }
+          return Promise.resolve(true)
+        }
+        if (code.indexOf('window.__DSH_ELEMENT_REF_GO__=true') === 0) {
+          const parsed = code.match(/window\.__DSH_ELEMENT_REF_BOOT__=(\{.*?\});\n/)
+          const boot = parsed ? JSON.parse(parsed[1]) : null
+          state.picker = { mode: boot && boot.mode === 'restore' ? 'restore' : 'pick', version: 149, boot }
+          state.injected.push(state.picker)
+          return Promise.resolve(true)
+        }
+        return Promise.resolve(true)
+      },
+    }
+    return { frame, state }
+  }
+  const guestOne = makeGuest('https://one.test/page#top')
+  const guestTwo = makeGuest('https://two.test/path/?x=1#section')
+  const guestThree = makeGuest('https://three.test/unrelated')
+  frames.push(guestOne.frame, guestTwo.frame, guestThree.frame)
+
+  await ensureRestoreLayers()
+  check(guestOne.state.picker && guestOne.state.picker.mode === 'restore', 'a page with pending chips gets its read-only pin layer', JSON.stringify(guestOne.state.picker && guestOne.state.picker.mode))
+  check(guestTwo.state.picker && guestTwo.state.picker.mode === 'restore', 'the other page of the same round gets its own layer')
+  check(guestThree.state.injected.length === 0, 'a page with no chips gets no picker')
+  const bootOne = guestOne.state.injected[0] && guestOne.state.injected[0].boot
+  check(
+    bootOne && bootOne.session === R && bootOne.rows.map((row) => row.order).join(',') === '1,3',
+    'the first boot draws the chips of this page with their chip numbers',
+    JSON.stringify(bootOne && bootOne.rows.map((row) => [row.ref, row.order])),
+  )
+  check(
+    bootOne && bootOne.rows[0].ref === 'r-a1' && !('screenshot' in bootOne.rows[0]) && bootOne.rows[1].scope === 'region',
+    'the boot carries only the pin fields, never the screenshot',
+    JSON.stringify(bootOne && Object.keys(bootOne.rows[0])),
+  )
+  check(
+    guestTwo.state.injected[0] && guestTwo.state.injected[0].boot.rows.map((row) => row.order).join(',') === '2',
+    'the second page is drawn with number 2, not renumbered from 1',
+    JSON.stringify(guestTwo.state.injected[0] && guestTwo.state.injected[0].boot.rows.map((row) => row.order)),
+  )
+
+  await ensureRestoreLayers()
+  check(
+    guestOne.state.injected.length === 1 && guestTwo.state.injected.length === 1,
+    'a layer that already shows the right pins is not injected again',
+    `one=${guestOne.state.injected.length} two=${guestTwo.state.injected.length}`,
+  )
+
+  // The user opens picking on page one: that live picker is left alone, even while other pages redraw.
+  guestOne.state.picker = { mode: 'pick', version: 149, installed: true }
+  items.push({ ref: 'r-a4', order: 4, batch: 'rb1', scope: 'element', selector: '#d', page: PAGE_ONE, requirement: '再加一处', session: R })
+  ledger.orders.rb1 = 4
+  await store.refresh()
+  await ensureRestoreLayers()
+  check(guestOne.state.injected.length === 1 && guestOne.state.picker.mode === 'pick', 'an interactive picker is never painted over')
+
+  // Leaving picking (switch off / Esc): the pins go with the picker and nothing is drawn back,
+  // even when the ledger changes or the page reloads. The chips stay in the composer.
+  guestOne.state.picker = null
+  restoreDismissed.add(guestOne.frame)
+  await ensureRestoreLayers()
+  check(
+    guestOne.state.injected.length === 1 && guestOne.state.picker === null,
+    'after picking is put down, no numbers stay on the page or come back',
+    JSON.stringify({ injected: guestOne.state.injected.length, mode: guestOne.state.picker && guestOne.state.picker.mode }),
+  )
+  for (const handler of guestOne.state.handlers['did-finish-load'] || []) handler()
+  await store.refresh()
+  await ensureRestoreLayers()
+  check(
+    guestOne.state.injected.length === 1 && guestOne.state.picker === null,
+    'a page that was left keeps its pins away after a reload too',
+    JSON.stringify({ injected: guestOne.state.injected.length, picker: guestOne.state.picker && guestOne.state.picker.mode }),
+  )
+
+  // Opening picking again clears that choice. Its new interactive picker holds the chip numbers,
+  // including the pick added while picking was on.
+  restoreDismissed.delete(guestOne.frame)
+  guestOne.state.picker = null
+  await ensureRestoreLayers()
+  check(
+    guestOne.state.injected.length === 2 && guestOne.state.picker && guestOne.state.picker.mode === 'restore',
+    'opening picking again draws the pins back from the chips',
+    JSON.stringify({ injected: guestOne.state.injected.length, destroyed: guestOne.state.destroyed }),
+  )
+  check(
+    guestOne.state.picker && guestOne.state.picker.boot.rows.map((row) => row.order).join(',') === '1,3,4',
+    'the redrawn pins include the pick added while picking was on',
+    JSON.stringify(guestOne.state.picker && guestOne.state.picker.boot.rows.map((row) => row.order)),
+  )
+  check(guestOne.state.destroyed === 0, 'a reload alone never asks the page to withdraw drafts', String(guestOne.state.destroyed))
+
+  // Removing a chip changes the picture: the installed layer is rebuilt with the remaining numbers.
+  items.splice(items.findIndex((row) => row.ref === 'r-a4'), 1)
+  await store.refresh()
+  await ensureRestoreLayers()
+  check(
+    guestOne.state.injected.length === 3 && guestOne.state.picker.boot.rows.map((row) => row.order).join(',') === '1,3',
+    'removing a chip redraws the layer without its number',
+    JSON.stringify({ injected: guestOne.state.injected.length, rows: guestOne.state.picker && guestOne.state.picker.boot.rows.map((row) => row.order) }),
+  )
+
+  // Switching conversations swaps the pins: only that conversation's chips are shown on each page.
+  restoreArea.setAttribute('data-conversation-session', 'sess-other')
+  await store.refresh()
+  await ensureRestoreLayers()
+  check(
+    guestOne.state.picker && guestOne.state.picker.mode === 'restore' && guestOne.state.picker.boot.session === 'sess-other'
+      && guestOne.state.picker.boot.rows.map((row) => row.order).join(',') === '4',
+    'switching to another conversation shows that conversation\'s chip numbers',
+    JSON.stringify(guestOne.state.picker && guestOne.state.picker.boot),
+  )
+  check(guestTwo.state.picker === null && guestTwo.state.destroyed === 1, 'a page with no chips for the new conversation loses its pins')
+  check(
+    guestTwo.state.destroyed === 1 && /keepDrafts:\s*true/.test(guestTwo.state.lastDestroy || ''),
+    'taking pins away never withdraws chips',
+    guestTwo.state.lastDestroy,
+  )
+
+  restoreArea.setAttribute('data-conversation-session', R)
+  items.splice(0, items.length,
+    { ref: 'r-sent', order: 1, batch: 'rb0', page: PAGE_ONE, selector: '#old', session: R, spent: true },
+    { ref: 'r-elsewhere', order: 5, batch: 'rb1', page: 'https://one.test/other', selector: '#z', session: R },
+  )
+  await store.refresh()
+  await ensureRestoreLayers()
+  check(
+    guestOne.state.picker === null && guestOne.state.destroyed === 1,
+    'when the last pending chip of a page is gone, its layer goes away too',
+    JSON.stringify({ destroyed: guestOne.state.destroyed, picker: guestOne.state.picker && guestOne.state.picker.mode }),
+  )
+  check(guestOne.state.destroyed === 1 && /keepDrafts:\s*true/.test(guestOne.state.lastDestroy || ''), 'clearing pins leaves the host rows alone')
+
+  // Live checks follow the page named on the chip, not whichever tab happens to be last.
+  check(await frameForJob({ page: 'https://two.test/path?x=1#again' }) === guestTwo.frame, 'a job for a page goes to the frame showing that page')
+  check(await frameForJob({ page: 'https://ONE.test/page/#top' }) === guestOne.frame, 'the page match ignores host case, a trailing slash and the fragment')
+  check(await frameForJob({}) === guestThree.frame, 'a job without a page still asks the visible frame')
+
+  // The host's authoritative number is announced to whatever layer is up.
+  guestThree.state.calls.length = 0
+  announceOrder('d7', 'draft-d7', 7)
+  const orderCall = guestThree.state.calls.find((code) => code.indexOf('applyCommands') !== -1)
+  let announced = null
+  if (orderCall) {
+    try { announced = JSON.parse(JSON.parse(orderCall.slice(orderCall.indexOf('applyCommands(') + 'applyCommands('.length, orderCall.lastIndexOf(') : 0'))))[0] } catch { announced = null }
+  }
+  check(
+    announced && announced.type === 'order' && announced.draftId === 'd7' && announced.ref === 'draft-d7' && announced.order === 7,
+    'the host-assigned number is pushed to the pickers as an order command',
+    JSON.stringify(announced || orderCall),
+  )
+
+  // Put the stage back for any later block.
+  frames.length = 0
+  items.splice(0, items.length)
+  ledger.orders = {}
+  ledger.openBatches = {}
+  delete composerCard.closest
+  delete composerCard.querySelector
+}
 
 process.stdout.write(failures === 0 ? '\ninterface half: all checks passed\n' : `\ninterface half: ${failures} check(s) failed\n`)
 process.exitCode = failures === 0 ? 0 : 1

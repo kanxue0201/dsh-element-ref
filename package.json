@@ -1,11 +1,11 @@
 {
   "name": "dsh-element-ref",
-  "version": "0.14.1",
+  "version": "0.16.0",
   "description": "点一下网页上的元素，写下要改什么，模型就改那一块。",
   "type": "module",
   "main": "lib/index.js",
   "scripts": {
-    "smoke": "node scripts/smoke-server.mjs && node scripts/smoke-client.mjs && node scripts/smoke-picker.mjs"
+    "smoke": "node scripts/smoke-server.mjs && node scripts/smoke-client.mjs && node scripts/smoke-picker.mjs && node scripts/smoke-multipage.mjs"
   },
   "exports": {
     ".": "./lib/index.js",

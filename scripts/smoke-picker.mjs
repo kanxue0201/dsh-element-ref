@@ -1342,5 +1342,178 @@ const bareDraft = bareDrafts.filter((body) => body.tag === 'strong').pop()
 check(Boolean(bareDraft), 'the untouched panel ✓ publishes the bare pick', JSON.stringify(drafts.slice(beforePanelConfirm).map((d) => d && d.tag)))
 check(Boolean(bareDraft) && !String(bareDraft.comment || '').trim(), 'the bare annotation carries no comment', JSON.stringify(bareDraft && bareDraft.comment))
 
+// --- reopening a page: read-only pins come back from chips with the chips' own numbers --------
+// First leave the interactive picker the way the sidebar does when picking is switched off.
+fakeWindow.__DSH_ELEMENT_REF__.destroy()
+flushTimers()
+pump()
+
+const rsHero = makeNode('h1')
+rsHero.textContent = '原来的标题'
+rsHero._rect = { left: 100, top: 80, right: 500, bottom: 140, width: 400, height: 60, x: 100, y: 80 }
+const rsPrice = makeNode('strong')
+rsPrice.textContent = '¥128'
+rsPrice._rect = { left: 320, top: 420, right: 520, bottom: 460, width: 200, height: 40, x: 320, y: 420 }
+const rsFresh = makeNode('p')
+rsFresh.textContent = '新发现的一段'
+rsFresh._rect = { left: 120, top: 620, right: 520, bottom: 660, width: 400, height: 40, x: 120, y: 620 }
+const rsLast = makeNode('span')
+rsLast.textContent = '再挑一个'
+rsLast._rect = { left: 120, top: 700, right: 320, bottom: 730, width: 200, height: 30, x: 120, y: 700 }
+html.appendChild(rsHero)
+html.appendChild(rsPrice)
+html.appendChild(rsFresh)
+html.appendChild(rsLast)
+const rsLookup = { '#hero-title': rsHero, '#price-tag': rsPrice }
+documentNode.querySelector = (selector) => rsLookup[selector] || null
+
+const rsHosts = () => html.children.filter((child) => child.getAttribute('data-dsh-element-ref') !== null)
+const rsWalk = (node, out = []) => {
+  out.push(node)
+  for (const child of node.children || []) rsWalk(child, out)
+  return out
+}
+const rsClass = (hostNode, name) => rsWalk(hostNode.shadowRoot).filter((node) => String(node.className || '').split(/\s+/).includes(name))
+
+const rsDraftsBefore = drafts.length
+const rsPostsBefore = posts.length
+const rsIntervalsBefore = intervals.length
+fakeWindow.__DSH_ELEMENT_REF_BOOT__ = {
+  mode: 'restore',
+  rows: [
+    {
+      ref: 'draft-price-1', draftId: 'price-1', order: 3, scope: 'element', selector: '#price-tag',
+      name: '价格', requirement: '这个价格要更醒目', adjustments: { 文本: '¥99' },
+      cssAdjustments: { color: '#ff0000' },
+    },
+    {
+      ref: 'draft-hero-1', draftId: 'hero-1', order: 1, scope: 'element', selector: '#hero-title',
+      requirement: '标题再大一点', cssAdjustments: { fontSize: '32px' },
+    },
+    { ref: 'draft-gone-1', draftId: 'gone-1', order: 4, scope: 'element', selector: '#gone', requirement: '已经不在的元素' },
+    {
+      ref: 'draft-area-1', draftId: 'area-1', order: 2, scope: 'region',
+      requirement: '这块太挤了', regionPage: { left: 100, top: 120, width: 220, height: 140 },
+    },
+    {
+      ref: 'draft-note-1', draftId: 'note-1', order: 5, scope: 'page',
+      requirement: '整页看一下', anchor: { x: 300, y: 40 },
+    },
+  ],
+}
+boot()
+const rsApi = fakeWindow.__DSH_ELEMENT_REF__
+const rsHost = rsHosts().pop()
+const rsState = rsApi && rsApi.state()
+const rsPins = rsClass(rsHost, 'mark')
+const rsNumbers = rsPins.map((pin) => pin.textContent).sort((a, b) => Number(a) - Number(b))
+check(rsState && rsState.mode === 'restore', 'restore boot installs a read-only pin layer', JSON.stringify(rsState && { mode: rsState.mode }))
+check(rsState && rsState.restored === 4, 'every chip whose element is still there gets its pin back', JSON.stringify(rsState && { restored: rsState.restored }))
+check(rsNumbers.join('|') === '1|2|3|5', 'the pins carry the chips\' own numbers, not a fresh local count', rsNumbers.join('|'))
+check(rsState && rsState.missing && rsState.missing.length === 1 && rsState.missing[0].order === 4 && rsState.missing[0].selector === '#gone',
+  'a chip whose element disappeared is reported missing and its number is not reused', JSON.stringify(rsState && rsState.missing))
+check(rsPins.every((pin) => pin.style.pointerEvents === 'none'), 'restored pins do not catch the pointer')
+const rsRegion = rsClass(rsHost, 'regionBox').filter((node) => node.style.display === 'block')
+check(rsRegion.length === 1 && rsRegion[0].style.left === '100px' && rsRegion[0].style.top === '120px' && rsRegion[0].style.width === '220px' && rsRegion[0].style.height === '140px',
+  'a restored region comes back on its saved rectangle', rsRegion.map((node) => `${node.style.left},${node.style.top},${node.style.width},${node.style.height}`).join(' '))
+check(rsPrice.textContent === '¥99', 'the saved wording preview is shown again on the element', String(rsPrice.textContent))
+check(cssText().includes('color:#ff0000') || cssText().includes('color: #ff0000'), 'the saved colour preview is applied again', cssText())
+check(rsState && rsState.nextOrder === 6, 'the next pick continues after the highest restored number', JSON.stringify(rsState && { nextOrder: rsState.nextOrder }))
+check((windowListeners.click || []).length === 0, 'the read-only layer adds no page click handlers', String((windowListeners.click || []).length))
+
+const rsRunIntervals = () => {
+  for (const fn of intervals.slice(rsIntervalsBefore)) {
+    try { fn() } catch (error) { /* unrelated layout helpers may need real layout */ }
+  }
+}
+rsRunIntervals()
+rsRunIntervals()
+flushTimers()
+pump()
+check(!!fakeWindow.__DSH_ELEMENT_REF__ && fakeWindow.__DSH_ELEMENT_REF__.state().marks === 4,
+  'the read-only layer survives the orphan sweep and keeps its pins', JSON.stringify(fakeWindow.__DSH_ELEMENT_REF__ && fakeWindow.__DSH_ELEMENT_REF__.state().marks))
+check(drafts.length === rsDraftsBefore && posts.length === rsPostsBefore,
+  'restoring pins never posts or withdraws a chip', JSON.stringify({ drafts: drafts.length - rsDraftsBefore, posts: posts.length - rsPostsBefore }))
+pageClick(rsHero)
+const rsPills = rsClass(rsHost, 'pill')
+const rsPillClosed = rsPills.every((pill) => pill.style.display !== 'flex')
+check(rsClass(rsHost, 'mark').length === 4 && rsPillClosed,
+  'a click on a restored page does not open a comment or add a pin',
+  JSON.stringify({ marks: rsClass(rsHost, 'mark').length, pills: rsPills.map((pill) => pill.style.display) }))
+rsApi.destroy({ keepDrafts: true })
+check(drafts.length === rsDraftsBefore && posts.length === rsPostsBefore, 'taking the read-only layer down withdraws no chip')
+
+// --- switching picking back on adopts the same chips: continue numbering, never renumber ------
+// The client passes the ledger rows, not picker-internal state.
+fakeWindow.__DSH_ELEMENT_REF_BOOT__ = {
+  mode: 'pick',
+  rows: [
+    { ref: 'draft-hero-1', draftId: 'hero-1', order: 1, scope: 'element', selector: '#hero-title', requirement: '标题再大一点' },
+    { ref: 'draft-note-1', draftId: 'note-1', order: 5, scope: 'page', requirement: '整页看一下', anchor: { x: 300, y: 40 } },
+  ],
+}
+const rsPickDraftsBefore = drafts.length
+boot()
+const rsPickApi = fakeWindow.__DSH_ELEMENT_REF__
+const rsPickHost = rsHosts().pop()
+const rsPickMarks = () => rsClass(rsPickHost, 'mark')
+const rsPickState = rsPickApi && rsPickApi.state()
+check(rsPickState && rsPickState.mode === 'pick' && rsPickState.restored === 2, 'turning picking on adopts the pending chips as editable pins', JSON.stringify(rsPickState && { mode: rsPickState.mode, restored: rsPickState.restored }))
+check(rsPickMarks().length === 2 && rsPickMarks().map((pin) => pin.textContent).join('|') === '1|5', 'adopted pins keep their chip numbers', rsPickMarks().map((pin) => pin.textContent).join('|'))
+pageClick(rsFresh)
+check(rsPickMarks().length === 3 && rsPickMarks().some((pin) => pin.textContent === '6'), 'a new pick after reopening continues at the next number', rsPickMarks().map((pin) => pin.textContent).join('|'))
+rsPickApi.applyCommands(JSON.stringify([{ id: 1, type: 'delete', ref: 'draft-hero-1' }]))
+check(rsPickMarks().map((pin) => pin.textContent).join('|') === '5|6', 'removing one chip leaves the other numbers alone', rsPickMarks().map((pin) => pin.textContent).join('|'))
+fire(rsClass(rsPickHost, 'ok')[0], 'click')
+pageClick(rsLast)
+check(rsPickMarks().some((pin) => pin.textContent === '7'), 'a pick after a removal still takes a fresh number, never a freed one', rsPickMarks().map((pin) => pin.textContent).join('|'))
+flushTimers()
+pump()
+check(drafts.length > rsPickDraftsBefore, 'a new pick after reopening is still sent to the host', JSON.stringify({ newDrafts: drafts.length - rsPickDraftsBefore }))
+
+// --- the host is the single numbering authority -------------------------------------------------
+// The picker may guess the next number from the ledger it was booted with; when another tab has
+// moved the counter since then, the host's order reply must move this pin too, and the next pick
+// must continue after the corrected number instead of colliding with it.
+fakeWindow.__DSH_ELEMENT_REF_BOOT__ = {
+  mode: 'pick',
+  rows: [{ ref: 'draft-hero-1', draftId: 'hero-1', order: 1, scope: 'element', selector: '#hero-title', requirement: '标题再大一点' }],
+}
+boot()
+const ordApi = fakeWindow.__DSH_ELEMENT_REF__
+const ordHost = rsHosts().pop()
+const ordPins = () => rsClass(ordHost, 'mark').map((pin) => pin.textContent)
+const ordNumbers = () => ordPins().map(Number).sort((a, b) => a - b).join('|')
+pageClick(rsFresh)
+check(ordNumbers() === '1|2', 'a restored pin plus a new pick start from the passed ledger', ordPins().join('|'))
+const ordChanged = ordApi.applyCommands(JSON.stringify([{ type: 'order', draftId: 'hero-1', ref: 'draft-hero-1', order: 9 }]))
+check(ordChanged === 1 && ordNumbers() === '2|9', 'a host-assigned number moves the pin instead of leaving a duplicate', ordPins().join('|'))
+fire(rsClass(ordHost, 'ok')[0], 'click')
+pageClick(rsLast)
+check(ordPins().includes('10'), 'the pick after a host correction continues past the highest number', ordPins().join('|'))
+
+// --- layering: numbers never sit on top of the editing surfaces -------------------------------
+// Pins are clickable, so being on top is not just cosmetic: a badge over the bubble or the style
+// panel would swallow the click aimed at the field underneath. Parse the injected stylesheet and
+// keep the tiers ordered from decorations up to transient hints.
+const zIndexOf = (rule) => {
+  const match = source.match(new RegExp(rule.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\{[^}]*?z-index:(\\d+)'))
+  return match ? Number(match[1]) : NaN
+}
+const zShot = zIndexOf('.shotFrame')
+const zRegion = zIndexOf('.regionBox')
+const zBand = zIndexOf('.band')
+const zMark = zIndexOf('.mark')
+const zEdit = (source.match(/\.pill,\.panel\{z-index:(\d+)\}/) || [])[1]
+const zColor = zIndexOf('.cp')
+const zMenu = zIndexOf('.menu')
+const zToast = zIndexOf('.toasts')
+check([zShot, zRegion, zBand, zMark, Number(zEdit), zColor, zMenu, zToast].every((value) => Number.isFinite(value) && value > 0),
+  'every picker layer declares its own stacking tier', JSON.stringify({ zShot, zRegion, zBand, zMark, zEdit, zColor, zMenu, zToast }))
+check(zShot < zRegion && zRegion < zBand && zBand < zMark,
+  'pick badges sit above the outlines and dashed frames', JSON.stringify({ zShot, zRegion, zBand, zMark }))
+check(zMark < Number(zEdit) && zEdit < zColor && zColor < zMenu && zMenu < zToast,
+  'numbers stay below the story bubble, style panel, colour picker, menus and hints', JSON.stringify({ zMark, zEdit, zColor, zMenu, zToast }))
+
 process.stdout.write(failures === 0 ? '\nannotation picker: all checks passed\n' : `\nannotation picker: ${failures} check(s) failed\n`)
 if (failures > 0) process.exitCode = 1

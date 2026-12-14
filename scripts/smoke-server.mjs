@@ -5,7 +5,7 @@
  *   node scripts/smoke-server.mjs
  */
 import { createServer, request } from 'node:http'
-import { readFileSync as readText, writeFileSync as writeText } from 'node:fs'
+import { readFileSync as readText, rmSync, writeFileSync as writeText } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join as joinPath } from 'node:path'
 
@@ -13,13 +13,47 @@ import { join as joinPath } from 'node:path'
 // trimming it down for a test would throw that away. The limit stays tiny so the trim is observable.
 process.env.DSH_ELEMENT_REF_LOG = joinPath(tmpdir(), 'dsh-element-ref-smoke.log')
 process.env.DSH_ELEMENT_REF_LOG_LIMIT = '4'
+// A tool call may wait this long for a just-picked picture's screenshot; keep the non-arrival check short.
+process.env.DSH_ELEMENT_REF_SHOT_WAIT_MS = '600'
 writeText(process.env.DSH_ELEMENT_REF_LOG, '')
+// A run starts from an empty ledger, never from the user's real saved state.
+process.env.DSH_ELEMENT_REF_DATA = joinPath(tmpdir(), `dsh-element-ref-smoke-${process.pid}-${Date.now()}.json`)
+rmSync(process.env.DSH_ELEMENT_REF_DATA, { force: true })
 
 import { apply, inject, name } from '../lib/index.js'
 
 const routes = new Map()
 const effects = []
 const tools = new Map()
+
+// Stand-in for the host's attachment store: enough to prove the tool verifies and saves a real PNG
+// and hands the durable reference to the renderer. The real store does a full image decode itself.
+const savedImages = []
+let attachmentsOn = true
+const fakeAttachments = {
+  async saveImage(input) {
+    if (!input || !(input.data instanceof Uint8Array)) throw new Error('image data must be bytes')
+    const data = input.data
+    if (input.mediaType !== 'image/png') throw new Error('unsupported image type ' + input.mediaType)
+    if (data.length < 24 || data[0] !== 0x89 || data[1] !== 0x50 || data[2] !== 0x4e || data[3] !== 0x47) {
+      throw new Error('not a PNG')
+    }
+    const width = ((data[16] << 24) | (data[17] << 16) | (data[18] << 8) | data[19]) >>> 0
+    const height = ((data[20] << 24) | (data[21] << 16) | (data[22] << 8) | data[23]) >>> 0
+    let hash = 2166136261
+    for (const byte of data) hash = Math.imul(hash ^ byte, 16777619) >>> 0
+    const ref = {
+      attachmentId: 'sha256:' + hash.toString(16).padStart(8, '0').repeat(8),
+      mediaType: input.mediaType,
+      bytes: data.byteLength,
+      width,
+      height,
+      ...(typeof input.name === 'string' && input.name !== '' ? { name: input.name } : {}),
+    }
+    savedImages.push({ input, ref })
+    return ref
+  },
+}
 
 // The host exposes `connection` (where the interface logs in). This harness toggles it so both
 // fences can be exercised: the composition's own rejection when it exists, and the header fence
@@ -34,6 +68,7 @@ const connection = {
 
 const ctx = {
   get(key) {
+    if (key === 'attachments' && attachmentsOn) return fakeAttachments
     return key === 'connection' && connectionOn ? connection : undefined
   },
   effect(factory, label) {
@@ -156,7 +191,7 @@ check(typeof one.items[0].receivedAt === 'string', 'pick carries receivedAt')
 
 // The model-facing rows say at least what the message card says: the source hint, the ancestors,
 // the role and the id travel with the row instead of living only in the prompt text.
-const earlyRows = JSON.parse(tools.get('element_ref_details').execute({}).text)
+const earlyRows = JSON.parse((await tools.get('element_ref_details').execute({})).text)
 check(earlyRows.length === 1 && earlyRows[0].source === descriptor.source, 'the tool row carries the source hint', JSON.stringify(earlyRows[0]).slice(0, 200))
 check(earlyRows[0].ancestors === descriptor.ancestors && earlyRows[0].role === 'button', 'the tool row carries ancestors and role')
 check('elementId' in earlyRows[0] && earlyRows[0].elementId === '', 'the tool row carries the elementId field')
@@ -169,7 +204,7 @@ const earlyDraft = await (await fetch(`${base}/element-ref/draft`, {
   body: JSON.stringify({ draftId: 'live-1', order: 2, selector: '#hero-cta', tag: 'button', text: 'Go Pro', comment: '' }),
 })).json()
 check(earlyDraft.ok === true, 'a draft is stored before it is sent', JSON.stringify(earlyDraft))
-const detailRows = JSON.parse(tools.get('element_ref_details').execute({}).text)
+const detailRows = JSON.parse((await tools.get('element_ref_details').execute({})).text)
 check(detailRows.length === 2 && detailRows.some((row) => row.tag === 'button' && row.selector === '#hero-cta'), 'the tool lists an unsent draft too', JSON.stringify(detailRows.map((row) => row.tag + ' ' + row.selector)))
 await fetch(`${base}/element-ref/draft`, {
   method: 'POST',
@@ -224,7 +259,7 @@ await fetch(`${base}/element-ref/collect`, {
     previewLimits: '边框预览在上边被页面样式压住，其余 3 条边已生效',
   }),
 })
-const cssRows = JSON.parse(tools.get('element_ref_details').execute({}).text)
+const cssRows = JSON.parse((await tools.get('element_ref_details').execute({})).text)
 check(cssRows[1].cssAdjustments && cssRows[1].cssAdjustments.color === '#a25757', 'the tool row carries cssAdjustments', JSON.stringify(cssRows[1].cssAdjustments))
 check(cssRows[1].frame && cssRows[1].frame.selector === 'iframe#story' && cssRows[1].frame.title === 'Story', 'the tool row names the iframe the selector lives in', JSON.stringify(cssRows[1].frame))
 check(cssRows[1].previewLimits === '边框预览在上边被页面样式压住，其余 3 条边已生效', 'the tool row carries the preview limit', cssRows[1].previewLimits)
@@ -406,6 +441,153 @@ const details = await tools.get('element_ref_details').execute({})
 const shotName = shotRes.path.split(/[\\/]/).pop()
 check(details.text.includes(shotName), 'the model-facing tool hands over the screenshot path', details.text.slice(0, 200))
 
+// --- a picked picture travels as a picture, not only as markup or a path ----------------------
+await fetch(`${base}/element-ref/clear`, { method: 'POST', body: '{}' })
+const pngBytes = Buffer.from(onePixelPng, 'base64')
+const collectPicture = async (fields) => (await (await fetch(`${base}/element-ref/collect`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ ...descriptor, ...fields }),
+})).json())
+const shoot = async (ref, data = onePixelPng) => (await (await fetch(`${base}/element-ref/shot`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ ref, data }),
+})).json())
+
+const imgRow = await collectPicture({ selector: '#logo', tag: 'img', id: 'logo', text: '', role: 'img', name: 'B站 b站', outerHTML: '<img id="logo" alt="B站 b站" src="https://i0.hdslb.com/bfs/static/logo.png" width="324" height="156">' })
+const svgRow = await collectPicture({ selector: 'svg.brand', tag: 'svg', text: '', role: 'img', outerHTML: '<svg class="brand"><title>B站</title></svg>' })
+const canvasRow = await collectPicture({ selector: 'canvas#chart', tag: 'canvas', text: '', role: 'img', outerHTML: '<canvas id="chart"></canvas>' })
+const divRow = await collectPicture({ selector: '#plain-card', tag: 'div', text: '文字卡片', role: 'button', outerHTML: '<div id="plain-card">文字卡片</div>' })
+check([imgRow, svgRow, canvasRow, divRow].every((row) => row.ok === true), 'picture rows and a plain row are collected for the tool check')
+const shotA = await shoot(imgRow.ref)
+const shotB = await shoot(svgRow.ref)
+const shotC = await shoot(canvasRow.ref)
+const shotD = await shoot(divRow.ref)
+check([shotA, shotB, shotC, shotD].every((shot) => shot.ok === true), 'the pictures and the plain row each have a screenshot')
+
+attachmentsOn = false
+const withoutStore = await tool.execute({})
+attachmentsOn = true
+const withoutStoreLogo = JSON.parse(withoutStore.text).find((row) => row.selector === '#logo')
+check(
+  withoutStoreLogo && withoutStoreLogo.image && withoutStoreLogo.image.attached === false && /attachment store/.test(withoutStoreLogo.image.error),
+  'without an attachment store the picture stays properties-only and says why',
+  JSON.stringify(withoutStoreLogo && withoutStoreLogo.image),
+)
+check(
+  withoutStore.pictures.length === 0 && tool.output.render({}, withoutStore).length === 1,
+  'nothing is rendered as an image when it could not be attached',
+)
+
+const beforeSaves = savedImages.length
+const withPictures = await tool.execute({})
+const pictureRows = JSON.parse(withPictures.text)
+const logoRow = pictureRows.find((row) => row.selector === '#logo')
+const svgDetail = pictureRows.find((row) => row.selector === 'svg.brand')
+const canvasDetail = pictureRows.find((row) => row.selector === 'canvas#chart')
+const plainDetail = pictureRows.find((row) => row.selector === '#plain-card')
+check(
+  logoRow && logoRow.image && logoRow.image.attached === true && logoRow.image.mediaType === 'image/png',
+  'a picked img gets its screenshot attached to the model-facing result',
+  JSON.stringify(logoRow && logoRow.image),
+)
+check(
+  logoRow.image.width === 1 && logoRow.image.height === 1 && logoRow.image.bytes === pngBytes.length,
+  'the attached-image metadata comes from the stored attachment',
+  JSON.stringify(logoRow.image),
+)
+check(
+  logoRow.outerHTML.includes('alt="B站 b站"') && logoRow.text === '' && logoRow.screenshot === shotA.path,
+  'the picture row still carries its markup, name and screenshot path beside the image',
+  JSON.stringify({ html: logoRow.outerHTML, text: logoRow.text, screenshot: logoRow.screenshot }),
+)
+check(
+  svgDetail.image && svgDetail.image.attached === true && canvasDetail.image && canvasDetail.image.attached === true,
+  'svg and canvas picks are pictures too',
+  JSON.stringify([svgDetail.image, canvasDetail.image]),
+)
+check(
+  plainDetail && plainDetail.image === undefined && plainDetail.screenshot === shotD.path,
+  'a plain element keeps its screenshot path and is not attached as a picture',
+  JSON.stringify(plainDetail && plainDetail.image),
+)
+check(
+  withPictures.pictures.length === 3
+    && withPictures.pictures.map((picture) => picture.ref).join(',') === [imgRow.ref, svgRow.ref, canvasRow.ref].join(','),
+  'only the three pictures are queued for the model, in annotation order',
+  JSON.stringify(withPictures.pictures.map((picture) => [picture.order, picture.ref])),
+)
+const firstPicture = withPictures.pictures[0]
+check(
+  firstPicture && firstPicture.order === logoRow.order && firstPicture.attachment.attachmentId === savedImages[beforeSaves].ref.attachmentId,
+  'the durable attachment reference is the canonical tool value',
+  JSON.stringify(firstPicture),
+)
+check(
+  savedImages.slice(beforeSaves).length === 3
+    && savedImages.slice(beforeSaves).every((entry) => entry.input.mediaType === 'image/png'
+      && entry.input.data instanceof Uint8Array
+      && entry.input.data.byteLength === pngBytes.length
+      && /^element-ref-order-\d+\.png$/.test(entry.input.name)),
+  'each screenshot is saved as verified PNG bytes under a machine-readable name',
+  JSON.stringify(savedImages.slice(beforeSaves).map((entry) => entry.input.name)),
+)
+const blocks = tool.output.render({}, withPictures)
+check(
+  blocks.length === 7 && blocks[0].type === 'text' && blocks[0].text === withPictures.text
+    && blocks[1].type === 'text' && blocks[1].text.includes(`order ${imgRow.order}`)
+    && blocks[2].type === 'image' && blocks[2].attachment.attachmentId === firstPicture.attachment.attachmentId
+    && blocks[3].type === 'text' && blocks[3].text.includes(`order ${svgRow.order}`) && blocks[4].type === 'image'
+    && blocks[5].type === 'text' && blocks[5].text.includes(`order ${canvasRow.order}`) && blocks[6].type === 'image',
+  'render returns the JSON text, then one labelled image block per picture',
+  JSON.stringify(blocks.map((block) => block.type)),
+)
+const savesAfterFirst = savedImages.length
+const secondRead = await tool.execute({})
+check(
+  savedImages.length === savesAfterFirst && JSON.stringify(secondRead.pictures) === JSON.stringify(withPictures.pictures),
+  'asking again reuses the saved attachments instead of normalizing the screenshots twice',
+)
+const onePicture = await tool.execute({ order: svgRow.order })
+check(
+  JSON.parse(onePicture.text).length === 1 && onePicture.pictures.length === 1 && onePicture.pictures[0].ref === svgRow.ref,
+  'asking for one picture returns only that picture',
+  JSON.stringify(onePicture.pictures),
+)
+
+// A picture sent the instant it was picked may not have its screenshot yet. The tool waits a bounded
+// moment for the renderer to finish taking it rather than telling the model there is no picture.
+const lateRow = await collectPicture({ selector: '#late-logo', tag: 'img', text: '', outerHTML: '<img id="late-logo">' })
+const pendingPicture = tool.execute({ order: lateRow.order })
+await new Promise((resolve) => setTimeout(resolve, 120))
+await shoot(lateRow.ref)
+const lateResult = await pendingPicture
+check(
+  JSON.parse(lateResult.text)[0].image && JSON.parse(lateResult.text)[0].image.attached === true && lateResult.pictures.length === 1,
+  'a just-picked picture waits briefly for its screenshot and then attaches it',
+  JSON.stringify(lateResult.pictures),
+)
+const bareRow = await collectPicture({ selector: '#no-shot', tag: 'img', text: '', outerHTML: '<img id="no-shot">' })
+const bareResult = await tool.execute({ order: bareRow.order })
+const bareDetail = JSON.parse(bareResult.text)[0]
+check(
+  bareDetail.image && bareDetail.image.attached === false && /no screenshot has been captured/.test(bareDetail.image.error)
+    && bareResult.pictures.length === 0 && tool.output.render({}, bareResult).length === 1,
+  'if no screenshot ever arrives the picture stays properties-only with a clear reason',
+  JSON.stringify(bareDetail.image),
+)
+const junkRow = await collectPicture({ selector: '#junk-shot', tag: 'img', text: '', outerHTML: '<img id="junk-shot">' })
+await shoot(junkRow.ref, Buffer.from('this is not a picture').toString('base64'))
+const junkResult = await tool.execute({ order: junkRow.order })
+const junkDetail = JSON.parse(junkResult.text)[0]
+check(
+  junkDetail.image && junkDetail.image.attached === false && /not a PNG, JPEG, WebP or GIF/.test(junkDetail.image.error)
+    && junkResult.pictures.length === 0,
+  'bytes that are not a supported picture are refused and reported, not attached',
+  JSON.stringify(junkDetail.image),
+)
+
 // A pick lives in `drafts` until it is consumed. Consuming used to delete that only copy, so the
 // agent tool answered "[]" for a message the user had just sent. The row must survive as spent.
 await fetch(`${base}/element-ref/clear`, { method: 'POST', body: '{}' })
@@ -524,7 +706,7 @@ const postDraft = (body) => fetch(`${base}/element-ref/draft`, {
 })
 const firstPost = await postDraft({ draftId: 'two-instances', order: 1, selector: '#shared-library', tag: 'div', text: 'shared' })
 check(firstPost.ok, 'the second instance posts through the first instance routes', firstPost.status)
-const sharedRows = JSON.parse(toolsB.get('element_ref_details').execute({}).text)
+const sharedRows = JSON.parse((await toolsB.get('element_ref_details').execute({})).text)
 check(
   sharedRows.some((row) => row.selector === '#shared-library'),
   'the other instance sees rows posted by the first',
