@@ -104,16 +104,16 @@ const B = 'session-b'
 
 // --- one round, several pages, one running number -----------------------------------------
 const d1 = await jsonPost(base, 'draft', {
-  draftId: 'a-hero', order: 1, page: PAGE_HOME, pageTitle: '首页', selector: '#hero h1', tag: 'h1',
+  draftId: 'a-hero', order: 1, hold: true, page: PAGE_HOME, pageTitle: '首页', selector: '#hero h1', tag: 'h1',
   text: '把复杂留给自己', comment: '标题改短', session: A,
 })
 const d2 = await jsonPost(base, 'draft', {
-  draftId: 'b-price', order: 1, page: PAGE_PRICE, pageTitle: '价格', selector: '#plan-pro .cta', tag: 'button',
+  draftId: 'b-price', order: 1, hold: true, page: PAGE_PRICE, pageTitle: '价格', selector: '#plan-pro .cta', tag: 'button',
   text: '开始使用', comment: '主按钮换成品牌色', adjustments: { 文本: '立即开通' }, cssAdjustments: { 'background-color': '#1890ff' },
   session: A,
 })
 const d3 = await jsonPost(base, 'draft', {
-  draftId: 'a-card', order: 2, page: PAGE_HOME, pageTitle: '首页', selector: '#features .card', tag: 'div',
+  draftId: 'a-card', order: 2, hold: true, page: PAGE_HOME, pageTitle: '首页', selector: '#features .card', tag: 'div',
   text: '功能一', comment: '卡片加一点留白', session: A,
 })
 // 新规则：草稿落库只是候选号，chip 真的出现在输入框里（/chip）才占号。
@@ -137,7 +137,7 @@ check(shown3.ok && shown3.order === 3 && shown3.pending.length === 0, 'the round
 
 // Editing the same pin sends its number again; the host keeps its place in the round.
 const d2b = await jsonPost(base, 'draft', {
-  draftId: 'b-price', order: 99, page: PAGE_PRICE, pageTitle: '价格', selector: '#plan-pro .cta', tag: 'button',
+  draftId: 'b-price', order: 99, hold: true, page: PAGE_PRICE, pageTitle: '价格', selector: '#plan-pro .cta', tag: 'button',
   text: '开始使用', comment: '主按钮换成品牌色，字再大一点', adjustments: { 文本: '立即开通' }, cssAdjustments: { 'background-color': '#1890ff' },
   session: A,
 })
@@ -148,11 +148,11 @@ check(listed.items.find((row) => row.ref === 'draft-b-price').comment.includes('
 check(listed.orders[d1.batch] === 3 && listed.openBatches[A] === d1.batch, 'the list reports the round counter and who is writing it', JSON.stringify({ orders: listed.orders, open: listed.openBatches }))
 
 // 取消一条还没出 chip 的草稿不会烧掉号码：下一条草稿拿到的仍是同一个候选号 4。
-const p4a = await jsonPost(base, 'draft', { draftId: 'a-cancel', order: 4, page: PAGE_HOME, selector: '#hero', comment: '不想要了', session: A })
+const p4a = await jsonPost(base, 'draft', { draftId: 'a-cancel', order: 4, hold: true, page: PAGE_HOME, selector: '#hero', comment: '不想要了', session: A })
 check(p4a.ok && p4a.order === 4 && p4a.shown === false, 'a draft waiting for its chip floats the next candidate number', JSON.stringify(p4a))
 const p4drop = await jsonPost(base, 'draft', { draftId: 'a-cancel', remove: true, session: A })
 check(p4drop.ok, 'a draft that never reached the composer can be withdrawn', JSON.stringify(p4drop))
-const p4b = await jsonPost(base, 'draft', { draftId: 'a-retry', order: 4, page: PAGE_HOME, selector: '#hero', comment: '再点一次', session: A })
+const p4b = await jsonPost(base, 'draft', { draftId: 'a-retry', order: 4, hold: true, page: PAGE_HOME, selector: '#hero', comment: '再点一次', session: A })
 check(p4b.ok && p4b.order === 4 && p4b.batch === d1.batch, 'cancelling an unconfirmed draft frees its candidate number for the next pick', JSON.stringify(p4b))
 const p4retryDrop = await jsonPost(base, 'draft', { draftId: 'a-retry', remove: true, session: A })
 check(p4retryDrop.ok, 'the retry withdrawn leaves the round as it was', JSON.stringify(p4retryDrop))
@@ -216,7 +216,7 @@ if (explicitJob) {
 await explicitRun
 
 // --- another conversation has its own round -------------------------------------------------
-const b1 = await jsonPost(base, 'draft', { draftId: 'b-only', order: 1, page: PAGE_DOCS, pageTitle: '文档', selector: '#intro', comment: '文档开头改一下', session: B })
+const b1 = await jsonPost(base, 'draft', { draftId: 'b-only', order: 1, hold: true, page: PAGE_DOCS, pageTitle: '文档', selector: '#intro', comment: '文档开头改一下', session: B })
 check(b1.order === 1 && b1.batch !== d1.batch && b1.shown === false, 'a different conversation starts its own round with candidate number 1', JSON.stringify(b1))
 const b1shown = await jsonPost(base, 'chip', { draftId: 'b-only' })
 check(b1shown.ok && b1shown.order === 1 && b1shown.batch === b1.batch, 'its first chip takes number 1 of that round', JSON.stringify(b1shown))
@@ -236,7 +236,7 @@ check(listed.openBatches[B] === b1.batch, 'closing one conversation leaves the o
 const afterSend = JSON.parse((await details.execute({})).text)
 check(afterSend.length === 4 && afterSend.every((row) => row.page && row.order >= 1 && row.order <= 4), 'after sending, the model reads the batch the user just sent', JSON.stringify(afterSend.map((row) => row.order)))
 await new Promise((resolve) => setTimeout(resolve, 5))
-const a2 = await jsonPost(base, 'draft', { draftId: 'a-next', order: 1, page: PAGE_HOME, selector: '#footer', comment: '新的改动', session: A })
+const a2 = await jsonPost(base, 'draft', { draftId: 'a-next', order: 1, hold: true, page: PAGE_HOME, selector: '#footer', comment: '新的改动', session: A })
 check(a2.order === 1 && a2.batch !== d1.batch && a2.shown === false, 'the next round starts again at candidate 1 with a fresh batch', JSON.stringify(a2))
 const afterNewRound = JSON.parse((await details.execute({})).text)
 check(afterNewRound.length === 1 && afterNewRound[0].requirement === '新的改动', 'details now follows the open round, not the sent one', JSON.stringify(afterNewRound.map((row) => row.requirement)))
@@ -260,7 +260,7 @@ const closedB = JSON.parse((await details.execute({})).text)
 check(closedB.length === 1 && closedB[0].session === undefined && closedB[0].requirement === '文档开头改一下', 'the latest sent batch is the one the model reads', JSON.stringify(closedB.map((row) => row.requirement)))
 
 // --- remember across a restart: an open round plus the sent rows ---------------------------
-const c4 = await jsonPost(base, 'draft', { draftId: 'c-open-1', order: 1, page: PAGE_DOCS, pageTitle: '文档', selector: '#guide', comment: '还没发的一条', session: 'session-c' })
+const c4 = await jsonPost(base, 'draft', { draftId: 'c-open-1', order: 1, hold: true, page: PAGE_DOCS, pageTitle: '文档', selector: '#guide', comment: '还没发的一条', session: 'session-c' })
 check(c4.order === 1 && c4.batch && c4.shown === false, 'a third conversation opens a fresh round before the restart', JSON.stringify(c4))
 const beforeRestart = await getItems(base)
 check(existsSync(DATA_FILE), 'the ledger is written to disk as picks happen')
@@ -284,7 +284,7 @@ check(afterRestart.openBatches['session-c'] === c4.batch && !afterRestart.orders
 check(afterRestart.items.some((row) => row.ref === 'draft-b-price' && row.spent === true && row.spentRound > 0), 'spent rows survive a restart so the model can still read them')
 const cFirst = await jsonPost(base, 'chip', { draftId: 'c-open-1' })
 check(cFirst.ok && cFirst.order === 1 && cFirst.batch === c4.batch, 'the restored draft still takes number 1 once its chip appears', JSON.stringify(cFirst))
-const cNext = await jsonPost(base, 'draft', { draftId: 'c-open-2', order: 1, page: PAGE_DOCS, selector: '#guide h2', comment: '接着上一条', session: 'session-c' })
+const cNext = await jsonPost(base, 'draft', { draftId: 'c-open-2', order: 1, hold: true, page: PAGE_DOCS, selector: '#guide h2', comment: '接着上一条', session: 'session-c' })
 check(cNext.order === 2 && cNext.batch === c4.batch, 'a pick after the restart continues the remembered round at the next number', JSON.stringify(cNext))
 const cNextShown = await jsonPost(base, 'chip', { draftId: 'c-open-2' })
 check(cNextShown.ok && cNextShown.order === 2 && cNextShown.batch === c4.batch, 'its chip takes the next number and completes the restored round', JSON.stringify(cNextShown))
@@ -302,6 +302,27 @@ check(
   'after the restart, sending still hands the batch to the model',
   JSON.stringify(closedAfterRestart.map((row) => [row.order, row.requirement])),
 )
+// --- 热更新只换了宿主这一半：没带 hold 的旧页面照老规矩落库即定号 ---------------------------
+const legacy = await jsonPost(base, 'draft', {
+  draftId: 'legacy-1', order: 1, page: PAGE_DOCS, pageTitle: '文档', selector: '#guide p', tag: 'p',
+  text: '旧页面', comment: '旧页面发的标注', session: 'session-legacy',
+})
+check(legacy.ok && legacy.order === 1 && legacy.shown === true && legacy.batch, 'a draft from a page that never sends hold still gets its number right away', JSON.stringify(legacy))
+listed = await getItems(base)
+check(listed.orders[legacy.batch] === 1 && listed.openBatches['session-legacy'] === legacy.batch, 'the old page occupies the number as before', JSON.stringify({ orders: listed.orders, open: listed.openBatches }))
+const legacyEdit = await jsonPost(base, 'draft', {
+  draftId: 'legacy-1', order: 1, page: PAGE_DOCS, pageTitle: '文档', selector: '#guide p', tag: 'p',
+  text: '旧页面', comment: '旧页面又改了一句', session: 'session-legacy',
+})
+check(legacyEdit.order === 1 && legacyEdit.shown === true && legacyEdit.batch === legacy.batch, 'editing on the old page keeps its number', JSON.stringify(legacyEdit))
+const mixed = await jsonPost(base, 'draft', {
+  draftId: 'new-page-1', order: 2, hold: true, page: PAGE_DOCS, selector: '#guide h2', comment: '新页面接着写', session: 'session-legacy',
+})
+check(mixed.order === 2 && mixed.shown === false && mixed.batch === legacy.batch, 'a refreshed page continues the old page round at the next number', JSON.stringify(mixed))
+const mixedShown = await jsonPost(base, 'chip', { draftId: 'new-page-1' })
+const afterMixed = await getItems(base)
+check(mixedShown.ok && mixedShown.order === 2 && afterMixed.orders[legacy.batch] === 2, 'its chip takes that number only once it appears', JSON.stringify({ mixedShown, orders: afterMixed.orders }))
+
 m2.close()
 
 try { rmSync(DATA_FILE, { force: true }) } catch { /* best effort */ }

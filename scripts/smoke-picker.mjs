@@ -540,6 +540,7 @@ check(
   JSON.stringify(drafts.map((d) => d.comment)),
 )
 check(savedDraft && savedDraft.selector && savedDraft.tag === 'p', 'the draft carries the element', JSON.stringify(savedDraft && savedDraft.selector))
+check(savedDraft && savedDraft.hold === true, 'the draft asks a new host to hold its number until the chip is on screen', JSON.stringify(savedDraft && savedDraft.hold))
 
 // 新规则：点选只拿候选号。✓ 之后草稿发给宿主，chip 出现在输入框、宿主确认并下发正式号，下一个号才前进。
 await settle()

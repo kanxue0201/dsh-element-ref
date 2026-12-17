@@ -1186,8 +1186,17 @@ check(
 {
   const {
     store, pageKeyOf, urlOfFrame, pickerRow, restorableRows, nextOrderFor, ensureRestoreLayers,
-    restoreLayers, restoreDismissed, visibleSessionId, frameForJob, announceOrder,
+    restoreLayers, restoreDismissed, visibleSessionId, frameForJob, announceOrder, draftNumberReady,
   } = plugin.__test
+  // 热更新期间新旧两半可能各跑各的：新宿主用 shown 区分候选号和定号，旧宿主不带 shown、落库即定号。
+  check(
+    draftNumberReady({ shown: true }, 3)
+      && draftNumberReady({ ref: 'draft-old', order: 2 }, 2)
+      && !draftNumberReady({ shown: false }, 2)
+      && !draftNumberReady({ shown: true }, 0)
+      && !draftNumberReady(null, 2),
+    'a draft number is announced only when it is final: candidates stay put, while a host without shown still reports final numbers',
+  )
   const PAGE_ONE = 'https://one.test/page'
   const PAGE_TWO = 'https://two.test/path?x=1'
   const R = 'sess-r'
