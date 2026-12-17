@@ -296,6 +296,14 @@ fakeWindow.getComputedStyle = getComputedStyle
 
 const posts = []
 const drafts = []
+/**
+ * 假宿主的账本：和真宿主一样按「确认制」记数——草稿落库只是候选号（同批共用
+ * orders[batch] + 1），向 /chip 确认 chip 已经在输入框里出现后才占号，并把同批其他
+ * 还没露面的草稿顺延到下一个候选号。
+ */
+const hostOrders = {}
+const hostDrafts = []
+const HOST_BATCH = 'rb-local'
 
 /**
  * Plays the host renderer: drains the page outbox over executeJavaScript and posts for it.
@@ -306,18 +314,87 @@ function pump() {
   if (!api || typeof api.drain !== 'function') return
   const entries = JSON.parse(api.drain() || '[]')
   for (const entry of entries) {
-    if (entry.kind === 'draft') drafts.push(entry.body)
-    else if (entry.kind === 'collect') posts.push(entry.body)
+    if (entry.kind === 'draft') {
+      drafts.push(entry.body)
+      // 扮演右栏 + 宿主：草稿落库只是候选号；chip 已在输入框出现（在这里由 pump 代替真实输入框），
+      // 于是向宿主确认拿正式号，再把 order 指令发回页面——和真实链路一样，页面只在确认后推进。
+      const body = entry.body && typeof entry.body === 'object' ? entry.body : {}
+      if (body.remove) {
+        const index = hostDrafts.findIndex((row) => row.draftId === body.draftId)
+        if (index >= 0) hostDrafts.splice(index, 1)
+      } else if (body.draftId) {
+        const previous = hostDrafts.find((row) => row.draftId === body.draftId)
+        const confirmed = previous ? previous.shown !== false : false
+        const row = previous || { draftId: body.draftId, ref: 'draft-' + body.draftId }
+        row.order = confirmed && previous.order > 0 ? previous.order : (hostOrders[HOST_BATCH] || 0) + 1
+        row.shown = confirmed
+        if (!previous) hostDrafts.push(row)
+        if (!confirmed) confirmInHost(api, row)
+      }
+    } else if (entry.kind === 'collect') posts.push(entry.body)
   }
 }
-async function fakeFetch(url, options = {}) {
-  if (String(url).includes('/draft')) {
-    drafts.push(JSON.parse(options.body))
-    return { ok: true, status: 200, json: async () => ({ ok: true, ref: 'draft-' + drafts.length }) }
+/** 假宿主确认一条草稿：领走下一个正式号，同批还没露面的草稿顺延到新的候选号。 */
+function confirmInHost(api, row) {
+  row.order = (hostOrders[HOST_BATCH] || 0) + 1
+  row.shown = true
+  hostOrders[HOST_BATCH] = row.order
+  const slot = row.order + 1
+  const commands = [{ type: 'order', draftId: row.draftId, ref: row.ref, order: row.order }]
+  for (const entry of hostDrafts) {
+    if (entry === row || entry.shown !== false) continue
+    entry.order = slot
+    commands.push({ type: 'order', draftId: entry.draftId, ref: entry.ref, order: slot, provisional: true })
   }
-  if (String(url).includes('/collect')) {
+  if (api && typeof api.applyCommands === 'function') api.applyCommands(JSON.stringify(commands))
+}
+async function fakeFetch(url, options = {}) {
+  const href = String(url)
+  if (href.includes('/draft')) {
+    const body = JSON.parse(options.body)
+    drafts.push(body)
+    if (body.remove) {
+      const index = hostDrafts.findIndex((row) => row.draftId === body.draftId)
+      if (index >= 0) hostDrafts.splice(index, 1)
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }
+    }
+    const previous = hostDrafts.find((row) => row.draftId === body.draftId)
+    const confirmed = previous ? previous.shown !== false : false
+    const order = confirmed && previous.order > 0 ? previous.order : (hostOrders[HOST_BATCH] || 0) + 1
+    const row = previous || { draftId: body.draftId, ref: 'draft-' + body.draftId }
+    row.order = order
+    row.shown = confirmed
+    if (!previous) hostDrafts.push(row)
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, ref: row.ref, order, batch: HOST_BATCH, session: 's', shown: confirmed }),
+    }
+  }
+  if (href.includes('/chip')) {
+    const body = JSON.parse(options.body)
+    const row = hostDrafts.find((entry) => entry.draftId === body.draftId)
+    if (!row) return { ok: false, status: 404, json: async () => ({ ok: false, error: 'unknown draft' }) }
+    if (row.shown === false) {
+      row.order = (hostOrders[HOST_BATCH] || 0) + 1
+      row.shown = true
+      hostOrders[HOST_BATCH] = row.order
+      const slot = row.order + 1
+      for (const entry of hostDrafts) if (entry !== row && entry.shown === false) entry.order = slot
+    }
+    const pending = hostDrafts
+      .filter((entry) => entry !== row && entry.shown === false)
+      .map((entry) => ({ draftId: entry.draftId, ref: entry.ref, order: entry.order }))
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, ref: row.ref, order: row.order, batch: HOST_BATCH, session: 's', shown: true, pending }),
+    }
+  }
+  if (href.includes('/collect')) {
     posts.push(JSON.parse(options.body))
-    return { ok: true, status: 200, json: async () => ({ ok: true, ref: 'el-' + posts.length }) }
+    hostOrders[HOST_BATCH] = (hostOrders[HOST_BATCH] || 0) + 1
+    return { ok: true, status: 200, json: async () => ({ ok: true, ref: 'el-' + posts.length, order: hostOrders[HOST_BATCH] }) }
   }
   return { ok: true, status: 200, json: async () => ({ ok: true }) }
 }
@@ -331,6 +408,14 @@ const flushTimers = () => {
     try { fn() } catch (error) { console.log('TIMER-THROW', error && error.stack) }
   }
 }
+/** Let the fake host's replies land: debounced posts go out, then the promise callbacks run. */
+const settle = async () => {
+  flushTimers()
+  pump()
+  for (let i = 0; i < 4; i += 1) await new Promise((resolve) => setTimeout(resolve, 0))
+  flushTimers()
+  pump()
+}
 const source = await readFile(new URL('../lib/picker.js', import.meta.url), 'utf8')
 // The picker only installs when the injector put its one-shot marker in front of the source.
 fakeWindow.__DSH_ELEMENT_REF_GO__ = true
@@ -340,6 +425,12 @@ const run = new Function(
   source,
 )
 const boot = () => {
+  // 每次 boot 都是假宿主的一轮新账：计数器从这次恢复出来的最高号起步（真实的宿主账本本来就是这样）。
+  hostDrafts.length = 0
+  const bootRows = fakeWindow.__DSH_ELEMENT_REF_BOOT__ && Array.isArray(fakeWindow.__DSH_ELEMENT_REF_BOOT__.rows)
+    ? fakeWindow.__DSH_ELEMENT_REF_BOOT__.rows
+    : []
+  hostOrders[HOST_BATCH] = bootRows.reduce((max, row) => Math.max(max, Number(row && row.order) || 0), 0)
   fakeWindow.__DSH_ELEMENT_REF_GO__ = true
   run(
     fakeWindow,
@@ -449,6 +540,9 @@ check(
   JSON.stringify(drafts.map((d) => d.comment)),
 )
 check(savedDraft && savedDraft.selector && savedDraft.tag === 'p', 'the draft carries the element', JSON.stringify(savedDraft && savedDraft.selector))
+
+// 新规则：点选只拿候选号。✓ 之后草稿发给宿主，chip 出现在输入框、宿主确认并下发正式号，下一个号才前进。
+await settle()
 
 // --- once confirmed, the next element gets its own pin -------------------------------
 pageClick(heading)
@@ -1465,6 +1559,8 @@ check(rsPickMarks().length === 3 && rsPickMarks().some((pin) => pin.textContent 
 rsPickApi.applyCommands(JSON.stringify([{ id: 1, type: 'delete', ref: 'draft-hero-1' }]))
 check(rsPickMarks().map((pin) => pin.textContent).join('|') === '5|6', 'removing one chip leaves the other numbers alone', rsPickMarks().map((pin) => pin.textContent).join('|'))
 fire(rsClass(rsPickHost, 'ok')[0], 'click')
+// 确认并等宿主收到这条草稿、确认它的 chip 已经是 6 之后，下一次点选才该是 7。
+await settle()
 pageClick(rsLast)
 check(rsPickMarks().some((pin) => pin.textContent === '7'), 'a pick after a removal still takes a fresh number, never a freed one', rsPickMarks().map((pin) => pin.textContent).join('|'))
 flushTimers()

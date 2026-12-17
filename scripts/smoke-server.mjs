@@ -124,7 +124,7 @@ check(JSON.stringify(inject) === '["webServer","tools"]', 'injects webServer and
 const tool = tools.get('element_ref_details')
 check(tool !== undefined, 'registers the details tool')
 check(tool && typeof tool.execute === 'function' && typeof tool.output.render === 'function', 'the tool executes and renders')
-const ROUTES = ['picker.js', 'collect', 'draft', 'items', 'update', 'command', 'commands', 'jobs', 'job-result', 'restore', 'delete', 'clear', 'consume', 'purge', 'reassign', 'debug', 'shot']
+const ROUTES = ['picker.js', 'collect', 'draft', 'chip', 'items', 'update', 'command', 'commands', 'jobs', 'job-result', 'restore', 'delete', 'clear', 'consume', 'purge', 'reassign', 'debug', 'shot']
 check(
   ROUTES.every((name) => routes.has(`/element-ref/${name}`)) && routes.size === ROUTES.length,
   'every route registered',

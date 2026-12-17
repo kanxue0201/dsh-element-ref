@@ -116,10 +116,24 @@ const d3 = await jsonPost(base, 'draft', {
   draftId: 'a-card', order: 2, page: PAGE_HOME, pageTitle: '首页', selector: '#features .card', tag: 'div',
   text: '功能一', comment: '卡片加一点留白', session: A,
 })
-check(d1.ok && d1.order === 1 && d1.ref === 'draft-a-hero' && d1.session === A, 'first pick on the home page is number 1', JSON.stringify(d1))
-check(d2.ok && d2.order === 2 && d2.batch === d1.batch, 'a pick on another page continues the same round at number 2', JSON.stringify(d2))
-check(d3.order === 3 && d3.batch === d1.batch, 'the round number never repeats although the other page claimed 1', JSON.stringify(d3))
+// 新规则：草稿落库只是候选号，chip 真的出现在输入框里（/chip）才占号。
+check(d1.ok && d1.order === 1 && d1.ref === 'draft-a-hero' && d1.session === A && d1.shown === false, 'a fresh draft only floats a candidate number until its chip is on screen', JSON.stringify(d1))
+check(d2.ok && d2.order === 1 && d2.shown === false && d2.batch === d1.batch, 'another draft on another page shares the same candidate number', JSON.stringify(d2))
+check(d3.order === 1 && d3.batch === d1.batch && d3.shown === false, 'the round counter does not move while no chip has appeared', JSON.stringify(d3))
 check(d1.batch && d2.batch && d3.batch, 'every row carries its round id', JSON.stringify({ a: d1.batch, b: d2.batch }))
+let listed = await getItems(base)
+check(!listed.orders[d1.batch], 'the round counter is still untouched before any chip appears', JSON.stringify(listed.orders))
+
+// 第一枚 chip 在输入框里出现：它领走 1，同批其他还没露面的草稿顺延到下一个候选号 2。
+const shown1 = await jsonPost(base, 'chip', { draftId: 'a-hero' })
+check(shown1.ok && shown1.order === 1 && shown1.shown === true && shown1.ref === d1.ref, 'the first chip that appears in the composer takes number 1', JSON.stringify(shown1))
+check(shown1.pending.length === 2 && shown1.pending.every((row) => row.order === 2), 'the other unconfirmed drafts move on to the next candidate number', JSON.stringify(shown1.pending))
+const shown1again = await jsonPost(base, 'chip', { draftId: 'a-hero' })
+check(shown1again.ok && shown1again.order === 1 && shown1again.pending.every((row) => row.order === 2), 'confirming the same chip again keeps its number', JSON.stringify(shown1again))
+const shown2 = await jsonPost(base, 'chip', { draftId: 'b-price' })
+check(shown2.ok && shown2.order === 2 && shown2.batch === d1.batch && shown2.pending.length === 1 && shown2.pending[0].order === 3, 'a chip on another page continues the same round at number 2', JSON.stringify(shown2))
+const shown3 = await jsonPost(base, 'chip', { draftId: 'a-card' })
+check(shown3.ok && shown3.order === 3 && shown3.pending.length === 0, 'the round number never repeats although the other page claimed 1', JSON.stringify(shown3))
 
 // Editing the same pin sends its number again; the host keeps its place in the round.
 const d2b = await jsonPost(base, 'draft', {
@@ -127,11 +141,23 @@ const d2b = await jsonPost(base, 'draft', {
   text: '开始使用', comment: '主按钮换成品牌色，字再大一点', adjustments: { 文本: '立即开通' }, cssAdjustments: { 'background-color': '#1890ff' },
   session: A,
 })
-check(d2b.ok && d2b.order === 2 && d2b.batch === d1.batch, 'editing a pin keeps its number and its round', JSON.stringify(d2b))
-let listed = await getItems(base)
+check(d2b.ok && d2b.order === 2 && d2b.shown === true && d2b.batch === d1.batch, 'editing a pin keeps its number and its round', JSON.stringify(d2b))
+listed = await getItems(base)
 check(listed.items.filter((row) => row.ref === 'draft-b-price').length === 1, 'editing a pin updates it instead of adding a second chip')
 check(listed.items.find((row) => row.ref === 'draft-b-price').comment.includes('字再大一点'), 'the edited comment is what the host stores')
 check(listed.orders[d1.batch] === 3 && listed.openBatches[A] === d1.batch, 'the list reports the round counter and who is writing it', JSON.stringify({ orders: listed.orders, open: listed.openBatches }))
+
+// 取消一条还没出 chip 的草稿不会烧掉号码：下一条草稿拿到的仍是同一个候选号 4。
+const p4a = await jsonPost(base, 'draft', { draftId: 'a-cancel', order: 4, page: PAGE_HOME, selector: '#hero', comment: '不想要了', session: A })
+check(p4a.ok && p4a.order === 4 && p4a.shown === false, 'a draft waiting for its chip floats the next candidate number', JSON.stringify(p4a))
+const p4drop = await jsonPost(base, 'draft', { draftId: 'a-cancel', remove: true, session: A })
+check(p4drop.ok, 'a draft that never reached the composer can be withdrawn', JSON.stringify(p4drop))
+const p4b = await jsonPost(base, 'draft', { draftId: 'a-retry', order: 4, page: PAGE_HOME, selector: '#hero', comment: '再点一次', session: A })
+check(p4b.ok && p4b.order === 4 && p4b.batch === d1.batch, 'cancelling an unconfirmed draft frees its candidate number for the next pick', JSON.stringify(p4b))
+const p4retryDrop = await jsonPost(base, 'draft', { draftId: 'a-retry', remove: true, session: A })
+check(p4retryDrop.ok, 'the retry withdrawn leaves the round as it was', JSON.stringify(p4retryDrop))
+listed = await getItems(base)
+check(listed.orders[d1.batch] === 3, 'neither candidate ever spent a number', JSON.stringify(listed.orders))
 
 // A whole-page / region pick arriving on the older collect route joins the same sequence.
 const collected = await jsonPost(base, 'collect', {
@@ -191,7 +217,9 @@ await explicitRun
 
 // --- another conversation has its own round -------------------------------------------------
 const b1 = await jsonPost(base, 'draft', { draftId: 'b-only', order: 1, page: PAGE_DOCS, pageTitle: '文档', selector: '#intro', comment: '文档开头改一下', session: B })
-check(b1.order === 1 && b1.batch !== d1.batch, 'a different conversation starts its own round at 1', JSON.stringify(b1))
+check(b1.order === 1 && b1.batch !== d1.batch && b1.shown === false, 'a different conversation starts its own round with candidate number 1', JSON.stringify(b1))
+const b1shown = await jsonPost(base, 'chip', { draftId: 'b-only' })
+check(b1shown.ok && b1shown.order === 1 && b1shown.batch === b1.batch, 'its first chip takes number 1 of that round', JSON.stringify(b1shown))
 
 // --- sending closes the round only when its last chip is spent -----------------------------
 const c1 = await jsonPost(base, 'consume', { refs: [d1.ref, 'draft-b-price'] })
@@ -209,7 +237,7 @@ const afterSend = JSON.parse((await details.execute({})).text)
 check(afterSend.length === 4 && afterSend.every((row) => row.page && row.order >= 1 && row.order <= 4), 'after sending, the model reads the batch the user just sent', JSON.stringify(afterSend.map((row) => row.order)))
 await new Promise((resolve) => setTimeout(resolve, 5))
 const a2 = await jsonPost(base, 'draft', { draftId: 'a-next', order: 1, page: PAGE_HOME, selector: '#footer', comment: '新的改动', session: A })
-check(a2.order === 1 && a2.batch !== d1.batch, 'the next round starts again at 1 with a fresh batch', JSON.stringify(a2))
+check(a2.order === 1 && a2.batch !== d1.batch && a2.shown === false, 'the next round starts again at candidate 1 with a fresh batch', JSON.stringify(a2))
 const afterNewRound = JSON.parse((await details.execute({})).text)
 check(afterNewRound.length === 1 && afterNewRound[0].requirement === '新的改动', 'details now follows the open round, not the sent one', JSON.stringify(afterNewRound.map((row) => row.requirement)))
 
@@ -233,7 +261,7 @@ check(closedB.length === 1 && closedB[0].session === undefined && closedB[0].req
 
 // --- remember across a restart: an open round plus the sent rows ---------------------------
 const c4 = await jsonPost(base, 'draft', { draftId: 'c-open-1', order: 1, page: PAGE_DOCS, pageTitle: '文档', selector: '#guide', comment: '还没发的一条', session: 'session-c' })
-check(c4.order === 1 && c4.batch, 'a third conversation opens a fresh round before the restart')
+check(c4.order === 1 && c4.batch && c4.shown === false, 'a third conversation opens a fresh round before the restart', JSON.stringify(c4))
 const beforeRestart = await getItems(base)
 check(existsSync(DATA_FILE), 'the ledger is written to disk as picks happen')
 const savedRaw = JSON.parse(readFileSync(DATA_FILE, 'utf8'))
@@ -252,10 +280,14 @@ check(
   'after a restart the pending chips are all back',
   JSON.stringify({ before: beforeRestart.items.length, after: afterRestart.items.map((row) => row.ref) }),
 )
-check(afterRestart.openBatches['session-c'] === c4.batch && afterRestart.orders[c4.batch] === 1, 'after a restart the open round and its counter are remembered', JSON.stringify({ open: afterRestart.openBatches, orders: afterRestart.orders }))
+check(afterRestart.openBatches['session-c'] === c4.batch && !afterRestart.orders[c4.batch], 'after a restart the open round is remembered, its counter still untouched by the unconfirmed draft', JSON.stringify({ open: afterRestart.openBatches, orders: afterRestart.orders }))
 check(afterRestart.items.some((row) => row.ref === 'draft-b-price' && row.spent === true && row.spentRound > 0), 'spent rows survive a restart so the model can still read them')
+const cFirst = await jsonPost(base, 'chip', { draftId: 'c-open-1' })
+check(cFirst.ok && cFirst.order === 1 && cFirst.batch === c4.batch, 'the restored draft still takes number 1 once its chip appears', JSON.stringify(cFirst))
 const cNext = await jsonPost(base, 'draft', { draftId: 'c-open-2', order: 1, page: PAGE_DOCS, selector: '#guide h2', comment: '接着上一条', session: 'session-c' })
 check(cNext.order === 2 && cNext.batch === c4.batch, 'a pick after the restart continues the remembered round at the next number', JSON.stringify(cNext))
+const cNextShown = await jsonPost(base, 'chip', { draftId: 'c-open-2' })
+check(cNextShown.ok && cNextShown.order === 2 && cNextShown.batch === c4.batch, 'its chip takes the next number and completes the restored round', JSON.stringify(cNextShown))
 const restartedDetails = m2.tools.get('element_ref_details')
 const restoredRows = JSON.parse((await restartedDetails.execute({})).text)
 check(restoredRows.length === 2 && restoredRows.map((row) => row.order).join(',') === '1,2', 'the model reads the restored round in order', JSON.stringify(restoredRows.map((row) => row.order)))
