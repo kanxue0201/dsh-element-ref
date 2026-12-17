@@ -303,7 +303,7 @@ check(source.includes("const wireOrder = wireCut < 0 ? refId : refId.slice(0, wi
 check(source.includes("const order = prefix ? prefix[1] : (/^\\d+$/.test(wireOrder) ? wireOrder : '')"), 'a lone card takes its number from the wire')
 check(source.includes('capturePage({'), 'the crop comes from the webview itself')
 check(source.includes('const fullPage = item.scope'), 'regions and elements are shot as the whole viewport, Codex style')
-check(source.includes('overlayHidden(true,') && source.includes("(fullPage ? 'true' : 'false')"), 'the shot tells the picker to keep the annotation on a full page and hide everything on a crop')
+check(source.includes('overlayHidden(true,') && source.includes("(fullPage ? 'true' : 'false') + ',' + JSON.stringify(ref) + '):true"), 'the shot tells the picker which annotation is being photographed, to keep marks on a full page and hide everything on a crop')
 check(source.includes('if (!rect || rect.width < 4 || rect.height < 4)'), 'a zero-size element is not photographed')
 // 切标签页 ≠ 用户走开了：每个标签页各记一份开关。切走时图标变灰但脚本与标号留着，
 // 切回来恢复；只有「被开着的那一页自己刷新」才作废那一轮。
@@ -860,7 +860,7 @@ const frames = [{
     // The restore pass reads what is installed as JSON. The stand-in page only ever runs the
     // interactive picker, so report it that way.
     if (source.indexOf('JSON.stringify({mode:') !== -1) {
-    return Promise.resolve(page.armed ? JSON.stringify({ mode: 'pick', installed: true, version: 152 }) : '')
+    return Promise.resolve(page.armed ? JSON.stringify({ mode: 'pick', installed: true, version: 153 }) : '')
     }
     if (source.indexOf('!!') === 0) return Promise.resolve(page.armed)
     if (source.indexOf('typeof h.destroy') !== -1) return Promise.resolve(page.armed)
@@ -1277,7 +1277,7 @@ check(
       executeJavaScript(code) {
         state.calls.push(code)
         if (code.indexOf('JSON.stringify({mode:') !== -1) {
-    return Promise.resolve(state.picker ? JSON.stringify({ mode: state.picker.mode, installed: true, version: 152 }) : '')
+    return Promise.resolve(state.picker ? JSON.stringify({ mode: state.picker.mode, installed: true, version: 153 }) : '')
         }
         if (code === 'String(location.href)') return Promise.resolve(state.url)
         if (code.indexOf('__DSH_ELEMENT_REF__.destroy') !== -1) {
@@ -1291,7 +1291,7 @@ check(
         if (code.indexOf('window.__DSH_ELEMENT_REF_GO__=true') === 0) {
           const parsed = code.match(/window\.__DSH_ELEMENT_REF_BOOT__=(\{.*?\});\n/)
           const boot = parsed ? JSON.parse(parsed[1]) : null
-    state.picker = { mode: boot && boot.mode === 'restore' ? 'restore' : 'pick', version: 152, boot }
+    state.picker = { mode: boot && boot.mode === 'restore' ? 'restore' : 'pick', version: 153, boot }
           state.injected.push(state.picker)
           return Promise.resolve(true)
         }
@@ -1334,7 +1334,7 @@ check(
   )
 
   // The user opens picking on page one: that live picker is left alone, even while other pages redraw.
-    guestOne.state.picker = { mode: 'pick', version: 152, installed: true }
+    guestOne.state.picker = { mode: 'pick', version: 153, installed: true }
   items.push({ ref: 'r-a4', order: 4, batch: 'rb1', scope: 'element', selector: '#d', page: PAGE_ONE, requirement: '再加一处', session: R })
   ledger.orders.rb1 = 4
   await store.refresh()

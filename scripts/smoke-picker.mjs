@@ -986,7 +986,7 @@ check(Boolean(regionDraft) && typeof regionDraft.text === 'string', 'a region ro
 // --- 站点自定义选取目标（data-dsh-annotation-container / data-dsh-annotatable）-----------
 const api = fakeWindow.__DSH_ELEMENT_REF__
 
-// --- 整页截图：悬停框/标签不进图，每个 pin 留一圈虚线框 -------------------------------
+// --- 整页截图：悬停框/标签不进图，旧调用仍给每个元素 pin 留一圈虚线框 -----------------------
 const shotStyle = shadow.children.find((node) => String(node.tagName).toLowerCase() === 'style')
 const shotCss = String(shotStyle && shotStyle.textContent)
 check(shotCss.includes(':host(.shot-marks) .outline'), 'the shot hides the hover outline from the picture')
@@ -1007,7 +1007,7 @@ const shotPending = api.overlayHidden(true, true)
 check(host.className.split(/\s+/).includes('shot-marks'), 'taking a shot puts the overlay in shot-marks mode', host.className)
 check(markers().length === 3, 'the shot keeps all three pins in the picture', String(markers().length))
 const shotFrames = byClass('shotFrame')
-check(shotFrames.length === 1, 'every element pin keeps one dashed frame in the shot', String(shotFrames.length))
+check(shotFrames.length === 1, 'a legacy shot call without a target still frames every element pin', String(shotFrames.length))
 const shotBoxes = shotFrames.map((node) => [node.style.left, node.style.top, node.style.width, node.style.height].join(','))
 check(shotBoxes[0] === '298px,198px,404px,64px', 'an element frame wraps the element with the 2px air the hover outline has', shotBoxes[0])
 check(byClass('regionBox')[0].style.display === 'block', 'the drawn region keeps its own box in the shot', byClass('regionBox')[0].style.display)
@@ -1608,6 +1608,41 @@ const shiftApi = fakeWindow.__DSH_ELEMENT_REF__
 const shiftHost = rsHosts().pop()
 const shiftPins = () => rsClass(shiftHost, 'mark').map((pin) => pin.textContent)
 check(shiftPins().join('|') === '1|2|3|4|5' && shiftApi.state().nextOrder === 6, 'five adopted pins start numbered 1 to 5 with the next pick at 6', JSON.stringify({ pins: shiftPins(), next: shiftApi.state().nextOrder }))
+// 截图只描当前这条标注对应的元素：两枚元素针同时在页面上，也不能把另一枚再框一遍。
+globalThis.requestAnimationFrame = (fn) => { timers.push(fn); return timers.length }
+const shiftShot = shiftApi.overlayHidden(true, true, 'draft-r-2')
+const shiftFrames = rsClass(shiftHost, 'shotFrame')
+const shiftBoxes = shiftFrames.map((node) => [node.style.left, node.style.top, node.style.width, node.style.height].join(','))
+check(
+  shiftBoxes.length === 1 && shiftBoxes[0] === '318px,418px,204px,44px',
+  'a shot with a target frames only the element being photographed',
+  JSON.stringify({ boxes: shiftBoxes, pins: shiftPins() }),
+)
+check(
+  shiftPins().join('|') === '1|2|3|4|5' && rsClass(shiftHost, 'mark').length === 5,
+  'the other picked elements keep their pins but lose the dashed frame',
+  JSON.stringify({ pins: shiftPins(), boxes: shiftBoxes }),
+)
+flushTimers()
+flushTimers()
+check((await shiftShot) === true, 'the targeted shot still reports when the compositor has painted')
+check((await shiftApi.overlayHidden(false)) === true, 'the targeted shot clears its single frame')
+check(
+  rsClass(shiftHost, 'shotFrame').length === 0 && !shiftHost.classList.contains('shot-marks'),
+  'after confirming and shooting, no dashed frame is left on the page',
+  JSON.stringify(rsClass(shiftHost, 'shotFrame').length),
+)
+const missingShot = shiftApi.overlayHidden(true, true, 'draft-not-on-this-page')
+check(
+  rsClass(shiftHost, 'shotFrame').length === 0,
+  'a shot whose annotation is not on this page frames nothing at all',
+  String(rsClass(shiftHost, 'shotFrame').length),
+)
+flushTimers()
+flushTimers()
+check((await missingShot) === true, 'the empty targeted shot still settles after a repaint')
+await shiftApi.overlayHidden(false)
+delete globalThis.requestAnimationFrame
 const shiftGone = shiftApi.applyCommands(JSON.stringify([
   { type: 'delete', ref: 'draft-r-3' },
   { type: 'order', draftId: 'r-4', ref: 'draft-r-4', order: 3, nextOrder: 5 },
