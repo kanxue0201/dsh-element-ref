@@ -860,7 +860,7 @@ const frames = [{
     // The restore pass reads what is installed as JSON. The stand-in page only ever runs the
     // interactive picker, so report it that way.
     if (source.indexOf('JSON.stringify({mode:') !== -1) {
-      return Promise.resolve(page.armed ? JSON.stringify({ mode: 'pick', installed: true, version: 150 }) : '')
+        return Promise.resolve(page.armed ? JSON.stringify({ mode: 'pick', installed: true, version: 151 }) : '')
     }
     if (source.indexOf('!!') === 0) return Promise.resolve(page.armed)
     if (source.indexOf('typeof h.destroy') !== -1) return Promise.resolve(page.armed)
@@ -1187,6 +1187,7 @@ check(
   const {
     store, pageKeyOf, urlOfFrame, pickerRow, restorableRows, nextOrderFor, ensureRestoreLayers,
     restoreLayers, restoreDismissed, visibleSessionId, frameForJob, announceOrder, draftNumberReady,
+    renumberCommands, announceRenumber, announceNext, postQueued, reconcileChipNumbers, occurrenceIsFor, cardMarkup,
   } = plugin.__test
   // 热更新期间新旧两半可能各跑各的：新宿主用 shown 区分候选号和定号，旧宿主不带 shown、落库即定号。
   check(
@@ -1276,7 +1277,7 @@ check(
       executeJavaScript(code) {
         state.calls.push(code)
         if (code.indexOf('JSON.stringify({mode:') !== -1) {
-          return Promise.resolve(state.picker ? JSON.stringify({ mode: state.picker.mode, installed: true, version: 150 }) : '')
+          return Promise.resolve(state.picker ? JSON.stringify({ mode: state.picker.mode, installed: true, version: 151 }) : '')
         }
         if (code === 'String(location.href)') return Promise.resolve(state.url)
         if (code.indexOf('__DSH_ELEMENT_REF__.destroy') !== -1) {
@@ -1290,7 +1291,7 @@ check(
         if (code.indexOf('window.__DSH_ELEMENT_REF_GO__=true') === 0) {
           const parsed = code.match(/window\.__DSH_ELEMENT_REF_BOOT__=(\{.*?\});\n/)
           const boot = parsed ? JSON.parse(parsed[1]) : null
-          state.picker = { mode: boot && boot.mode === 'restore' ? 'restore' : 'pick', version: 150, boot }
+          state.picker = { mode: boot && boot.mode === 'restore' ? 'restore' : 'pick', version: 151, boot }
           state.injected.push(state.picker)
           return Promise.resolve(true)
         }
@@ -1333,7 +1334,7 @@ check(
   )
 
   // The user opens picking on page one: that live picker is left alone, even while other pages redraw.
-  guestOne.state.picker = { mode: 'pick', version: 150, installed: true }
+  guestOne.state.picker = { mode: 'pick', version: 151, installed: true }
   items.push({ ref: 'r-a4', order: 4, batch: 'rb1', scope: 'element', selector: '#d', page: PAGE_ONE, requirement: '再加一处', session: R })
   ledger.orders.rb1 = 4
   await store.refresh()
@@ -1435,6 +1436,172 @@ check(
     'the host-assigned number is pushed to the pickers as an order command',
     JSON.stringify(announced || orderCall),
   )
+
+  // --- deleting one annotation closes the gap in the round ------------------------------
+  const readCommands = (state) => {
+    const out = []
+    for (const code of state.calls) {
+      if (code.indexOf('applyCommands(') === -1) continue
+      try {
+        const inner = JSON.parse(code.slice(code.indexOf('applyCommands(') + 'applyCommands('.length, code.lastIndexOf(') : 0')))
+        const list = JSON.parse(inner)
+        if (Array.isArray(list)) out.push(...list)
+      } catch { /* not a command call */ }
+    }
+    return out
+  }
+  const mapped = renumberCommands({
+    changed: [
+      { draftId: 'r-4', ref: 'draft-r-4', order: 3, nextOrder: 5 },
+      { draftId: 'r-5', ref: 'draft-r-5', order: 4, provisional: true, nextOrder: 5 },
+      { draftId: 'r-bad', ref: 'draft-r-bad', order: 0 },
+    ],
+  })
+  check(
+    mapped.length === 2 && mapped[0].type === 'order' && mapped[0].draftId === 'r-4' && mapped[0].ref === 'draft-r-4'
+      && mapped[0].order === 3 && mapped[0].provisional === false && mapped[0].nextOrder === 5
+      && mapped[1].provisional === true && mapped[1].order === 4,
+    'the host renumber list becomes order commands, keeping provisional rows provisional',
+    JSON.stringify(mapped),
+  )
+  check(renumberCommands({ changed: [], nextOrder: 1 }).length === 0 && renumberCommands(null).length === 0, 'a tail deletion needs no order commands')
+  for (const guest of [guestOne, guestTwo, guestThree]) guest.state.calls.length = 0
+  const movedCount = announceRenumber({
+    changed: [
+      { draftId: 'r-2', ref: 'draft-r-2', order: 1, nextOrder: 5 },
+      { draftId: 'r-4', ref: 'draft-r-4', order: 3, nextOrder: 5 },
+    ],
+  })
+  const movedAll = [guestOne, guestTwo, guestThree].every((guest) => {
+    const list = readCommands(guest.state)
+    return list.length === 2 && list[0].type === 'order' && list[0].ref === 'draft-r-2' && list[0].order === 1
+      && list[0].nextOrder === 5 && list[1].ref === 'draft-r-4' && list[1].order === 3
+  })
+  check(movedCount === 2 && movedAll, 'every open page is told the new numbers of the pins that moved', JSON.stringify(guestOne.state.calls))
+
+  guestOne.state.calls.length = 0
+  guestTwo.state.calls.length = 0
+  announceNext(guestTwo.frame, 3)
+  const nextTwo = readCommands(guestTwo.state)
+  check(
+    nextTwo.length === 1 && nextTwo[0].type === 'next' && nextTwo[0].order === 3 && readCommands(guestOne.state).length === 0,
+    'the lowered next candidate reaches only the page that asked for the deletion',
+    JSON.stringify({ two: nextTwo, one: readCommands(guestOne.state) }),
+  )
+  for (const guest of [guestOne, guestTwo, guestThree]) guest.state.calls.length = 0
+  announceNext(null, 4)
+  check(
+    [guestOne, guestTwo, guestThree].every((guest) => {
+      const list = readCommands(guest.state)
+      return list.length === 1 && list[0].type === 'next' && list[0].order === 4
+    }),
+    'a retried deletion without a frame resets the candidate on every page',
+  )
+
+  // A queued removal sends the receipt's renumber list to every page and the next number to its own.
+  {
+    const originalFetch = globalThis.fetch
+    const posted = []
+    globalThis.fetch = async (url, options = {}) => {
+      if (String(url).includes('/draft') && options && options.method === 'POST') {
+        posted.push(JSON.parse(options.body))
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true, count: 1, nextOrder: 4, session: R,
+            changed: [
+              { draftId: 'r-2', ref: 'draft-r-2', order: 1, nextOrder: 4 },
+              { draftId: 'r-5', ref: 'draft-r-5', order: 3, provisional: true, nextOrder: 4 },
+            ],
+          }),
+        }
+      }
+      return originalFetch(url, options)
+    }
+    try {
+      for (const guest of [guestOne, guestTwo, guestThree]) guest.state.calls.length = 0
+      const accepted = await postQueued({ kind: 'draft', body: { draftId: 'r-1', remove: true, session: R } }, guestTwo.frame)
+      for (let i = 0; i < 4; i += 1) await Promise.resolve()
+      const onAll = [guestOne, guestTwo, guestThree].every((guest) => {
+        const list = readCommands(guest.state).filter((cmd) => cmd.type === 'order')
+        return list.length === 2 && list.every((cmd) => cmd.session === R && cmd.nextOrder === 4) && list[1].provisional === true
+      })
+      const onOwners = [guestOne, guestTwo, guestThree].map((guest) => readCommands(guest.state).filter((cmd) => cmd.type === 'next'))
+      check(
+        accepted === true && onAll && onOwners.every((list) => list.length === 1 && list[0].order === 4 && list[0].session === R)
+          && posted.length === 1 && posted[0].draftId === 'r-1' && posted[0].remove === true,
+        'a queued removal tells every page the moved numbers and the new candidate, marked with the conversation that owns them',
+        JSON.stringify({ accepted, onOwners, posted, one: readCommands(guestOne.state) }),
+      )
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  }
+
+  // Native chips freeze their number at insert time; the client rewrites them to follow the ledger.
+  const chipItems = [
+    { ref: 'draft-r-2', order: 1, tag: 'a', requirement: '第一处' },
+    { ref: 'draft-r-4', order: 3, tag: 'span', requirement: '第四处' },
+    { ref: 'draft-r-5', order: 4, tag: 'p', requirement: '第五处' },
+  ]
+  check(
+    occurrenceIsFor({ source: 'element', ref: '4~draft-r-4' }, chipItems[1])
+      && occurrenceIsFor({ source: 'element', ref: 'draft-r-4' }, chipItems[1])
+      && !occurrenceIsFor({ source: 'element', ref: '4~draft-r-40' }, chipItems[1])
+      && !occurrenceIsFor({ source: 'mention', ref: '4~draft-r-4' }, chipItems[1]),
+    'a chip is recognised by its ledger ref even while the leading number is stale',
+  )
+  {
+    const inserts = []
+    const face = {
+      snapshot: () => ({
+        draftRev: 42,
+        occurrences: [
+          { source: 'element', ref: '1~draft-r-2', label: '<a> 1', offset: 0, length: 10 },
+          { source: 'file', ref: 'asset', label: 'file', offset: 11, length: 8 },
+          { source: 'element', ref: '4~draft-r-4', label: '<span> 4', offset: 20, length: 20 },
+          { source: 'element', ref: '5~draft-r-5', label: '<p> 5', offset: 41, length: 10 },
+        ],
+      }),
+      insert(reference, span) { inserts.push({ reference, span }); return true },
+    }
+    const changed = reconcileChipNumbers(chipItems, face)
+    const first = inserts[0]
+    check(
+      changed === true && inserts.length === 1 && first.reference.source === 'element'
+        && first.reference.ref === '3~draft-r-4' && first.reference.label === '<span> 3'
+        && first.reference.appearance === 'file' && first.reference.clipboardText === cardMarkup(chipItems[1], false, 0)
+        && first.span.start === 4 && first.span.end === 5 && first.span.draftRev === 42,
+      'a stale chip is replaced in place with its new number and rendered label',
+      JSON.stringify({ changed, inserts }),
+    )
+  }
+  {
+    const inserts = []
+    const aligned = {
+      snapshot: () => ({
+        draftRev: 7,
+        occurrences: [
+          { source: 'element', ref: '1~draft-r-2', label: '<a> 1', offset: 0, length: 10 },
+          { source: 'element', ref: '3~draft-r-4', label: '<span> 3', offset: 11, length: 20 },
+          { source: 'element', ref: '4~draft-r-5', label: '<p> 4', offset: 32, length: 10 },
+        ],
+      }),
+      insert(reference, span) { inserts.push({ reference, span }); return true },
+    }
+    check(
+      reconcileChipNumbers(chipItems, aligned) === false && inserts.length === 0,
+      'chips that already show the ledger number are left untouched',
+    )
+    check(
+      reconcileChipNumbers([chipItems[1]], { snapshot: () => ({
+        draftRev: 8,
+        occurrences: [{ source: 'element', ref: '4~draft-r-4', label: '<span> 4', offset: 0, length: 20 }],
+      }), insert() { return false } }) === false,
+      'a refused rewrite reports no change so the next tick tries again',
+    )
+  }
 
   // Put the stage back for any later block.
   frames.length = 0

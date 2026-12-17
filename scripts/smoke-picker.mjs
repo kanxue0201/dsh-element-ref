@@ -1589,6 +1589,71 @@ fire(rsClass(ordHost, 'ok')[0], 'click')
 pageClick(rsLast)
 check(ordPins().includes('10'), 'the pick after a host correction continues past the highest number', ordPins().join('|'))
 
+// --- deleting a pin closes ranks: pins follow the host's shifted numbers ---------------------
+fakeWindow.__DSH_ELEMENT_REF_BOOT__ = {
+  mode: 'pick',
+  rows: [
+    { ref: 'draft-r-1', draftId: 'r-1', order: 1, scope: 'element', selector: '#hero-title', requirement: '一' },
+    { ref: 'draft-r-2', draftId: 'r-2', order: 2, scope: 'element', selector: '#price-tag', requirement: '二' },
+    { ref: 'draft-r-3', draftId: 'r-3', order: 3, scope: 'page', requirement: '三', anchor: { x: 300, y: 40 } },
+    { ref: 'draft-r-4', draftId: 'r-4', order: 4, scope: 'page', requirement: '四', anchor: { x: 340, y: 40 } },
+    { ref: 'draft-r-5', draftId: 'r-5', order: 5, scope: 'page', requirement: '五', anchor: { x: 380, y: 40 } },
+  ],
+}
+boot()
+const shiftApi = fakeWindow.__DSH_ELEMENT_REF__
+const shiftHost = rsHosts().pop()
+const shiftPins = () => rsClass(shiftHost, 'mark').map((pin) => pin.textContent)
+check(shiftPins().join('|') === '1|2|3|4|5' && shiftApi.state().nextOrder === 6, 'five adopted pins start numbered 1 to 5 with the next pick at 6', JSON.stringify({ pins: shiftPins(), next: shiftApi.state().nextOrder }))
+const shiftGone = shiftApi.applyCommands(JSON.stringify([
+  { type: 'delete', ref: 'draft-r-3' },
+  { type: 'order', draftId: 'r-4', ref: 'draft-r-4', order: 3, nextOrder: 5 },
+  { type: 'order', draftId: 'r-5', ref: 'draft-r-5', order: 4, nextOrder: 5 },
+]))
+check(shiftGone > 0 && shiftPins().join('|') === '1|2|3|4', 'after the host shifts later pins forward the page shows 1 to 4', shiftPins().join('|'))
+check(shiftApi.state().nextOrder === 5, 'a shifted-down round moves the next candidate to 5 rather than leaving it at 6', JSON.stringify({ next: shiftApi.state().nextOrder }))
+const tailGone = shiftApi.applyCommands(JSON.stringify([
+  { type: 'delete', ref: 'draft-r-5' },
+  { type: 'next', order: 4 },
+]))
+check(tailGone > 0 && shiftPins().join('|') === '1|2|3' && shiftApi.state().nextOrder === 4, 'deleting the tail pin lowers the candidate even when no other pin had to move', JSON.stringify({ pins: shiftPins(), next: shiftApi.state().nextOrder }))
+pageClick(rsFresh)
+check(shiftPins().join('|') === '1|2|3|4' && shiftApi.state().nextOrder === 4, 'the next pick after the shift takes the lowered candidate number 4', JSON.stringify({ pins: shiftPins(), next: shiftApi.state().nextOrder }))
+
+// --- a renumber broadcast only moves the pickers of the conversation it belongs to ------------
+fakeWindow.__DSH_ELEMENT_REF_BOOT__ = {
+  mode: 'pick',
+  session: 'sess-shift-a',
+  rows: [
+    { ref: 'draft-s-1', draftId: 's-1', order: 1, scope: 'element', selector: '#hero-title', requirement: '一' },
+    { ref: 'draft-s-2', draftId: 's-2', order: 2, scope: 'element', selector: '#price-tag', requirement: '二' },
+    { ref: 'draft-s-3', draftId: 's-3', order: 3, scope: 'page', requirement: '三', anchor: { x: 300, y: 40 } },
+  ],
+}
+boot()
+const scopeApi = fakeWindow.__DSH_ELEMENT_REF__
+const scopeHost = rsHosts().pop()
+const scopePins = () => rsClass(scopeHost, 'mark').map((pin) => pin.textContent).join('|')
+scopeApi.applyCommands(JSON.stringify([
+  { type: 'order', draftId: 's-3', ref: 'draft-s-3', order: 9, nextOrder: 10, session: 'sess-shift-b' },
+  { type: 'next', order: 10, session: 'sess-shift-b' },
+]))
+check(
+  scopePins() === '1|2|3' && scopeApi.state().nextOrder === 4,
+  'another conversation\'s renumber commands leave this picker\'s pins and next number alone',
+  JSON.stringify({ pins: scopePins(), next: scopeApi.state().nextOrder }),
+)
+scopeApi.applyCommands(JSON.stringify([
+  { type: 'delete', ref: 'draft-s-2', session: 'sess-shift-a' },
+  { type: 'order', draftId: 's-3', ref: 'draft-s-3', order: 2, nextOrder: 3, session: 'sess-shift-a' },
+  { type: 'next', order: 3, session: 'sess-shift-a' },
+]))
+check(
+  scopePins() === '1|2' && scopeApi.state().nextOrder === 3,
+  'this conversation\'s delete and renumber commands close the gap on its own picker',
+  JSON.stringify({ pins: scopePins(), next: scopeApi.state().nextOrder }),
+)
+
 // --- layering: numbers never sit on top of the editing surfaces -------------------------------
 // Pins are clickable, so being on top is not just cosmetic: a badge over the bubble or the style
 // panel would swallow the click aimed at the field underneath. Parse the injected stylesheet and

@@ -323,6 +323,131 @@ const mixedShown = await jsonPost(base, 'chip', { draftId: 'new-page-1' })
 const afterMixed = await getItems(base)
 check(mixedShown.ok && mixedShown.order === 2 && afterMixed.orders[legacy.batch] === 2, 'its chip takes that number only once it appears', JSON.stringify({ mixedShown, orders: afterMixed.orders }))
 
+// --- 删掉一条标注，同一轮后面的号往前顺延 ------------------------------------------------
+const R = 'session-r'
+const pickR = (id) => jsonPost(base, 'draft', {
+  draftId: id, order: 1, hold: true, page: PAGE_DOCS, pageTitle: '文档', selector: '#' + id, tag: 'p',
+  text: id, comment: '标注' + id, session: R,
+})
+const rIds = ['r-1', 'r-2', 'r-3', 'r-4', 'r-5']
+const rPicked = []
+for (const id of rIds) rPicked.push(await pickR(id))
+const rBatch = rPicked[0].batch
+for (const id of rIds) await jsonPost(base, 'chip', { draftId: id })
+listed = await getItems(base)
+check(rPicked.every((row) => row.batch === rBatch) && listed.orders[rBatch] === 5, 'five chips in one round take numbers 1 to 5', JSON.stringify(listed.orders))
+const rState = async () => {
+  const all = await getItems(base)
+  const rows = all.items.filter((row) => row.session === R && row.batch === rBatch)
+  return {
+    all,
+    rows,
+    orderOf: (id) => {
+      const row = rows.find((entry) => entry.ref === 'draft-' + id)
+      return row ? row.order : null
+    },
+  }
+}
+const rDetails = async () => JSON.parse((await restartedDetails.execute({ session: R })).text)
+
+// 在输入框里删掉中间那枚（③）：④→③、⑤→④，①②不动。
+const delMid = await jsonPost(base, 'delete', { ref: 'draft-r-3' })
+let rs = await rState()
+check(
+  delMid.ok === true && delMid.nextOrder === 5
+    && delMid.changed.length === 2
+    && delMid.changed.map((row) => `${row.draftId}:${row.ref}:${row.order}:${row.nextOrder}`).join(',')
+      === 'r-4:draft-r-4:3:5,r-5:draft-r-5:4:5',
+  'deleting a chip in the middle reports every later chip with its new number',
+  JSON.stringify(delMid),
+)
+check(
+  ['r-1', 'r-2', 'r-4', 'r-5'].map(rs.orderOf).join(',') === '1,2,3,4' && rs.orderOf('r-3') === null && rs.all.orders[rBatch] === 4,
+  'the remaining chips close ranks and the round counter shrinks with them',
+  JSON.stringify({ orders: rs.rows.map((row) => [row.ref, row.order]), counter: rs.all.orders[rBatch] }),
+)
+let rModel = await rDetails()
+check(
+  rModel.length === 4 && rModel.map((row) => row.order).join(',') === '1,2,3,4'
+    && rModel.map((row) => row.ref).join(',') === 'draft-r-1,draft-r-2,draft-r-4,draft-r-5'
+    && rModel.map((row) => row.requirement).join('|') === '标注r-1|标注r-2|标注r-4|标注r-5',
+  'the model reads the compacted round in the same order',
+  JSON.stringify(rModel.map((row) => [row.order, row.ref, row.requirement])),
+)
+
+// 新点一条接着排：1..5 删掉 3 变 1..4，新的一条就是 5。
+const r6 = await pickR('r-6')
+const r6shown = await jsonPost(base, 'chip', { draftId: 'r-6' })
+rs = await rState()
+check(r6.order === 5 && r6shown.order === 5 && r6shown.batch === rBatch && rs.orderOf('r-6') === 5 && rs.all.orders[rBatch] === 5, 'a new pick after the shift continues at the next number', JSON.stringify({ r6, r6shown: r6shown.order }))
+
+// 在页面上点「取消」删掉第一枚（走 /draft remove）：后面的每一条都往前挪一位。
+const delHead = await jsonPost(base, 'draft', { draftId: 'r-1', remove: true, session: R })
+rs = await rState()
+check(
+  delHead.ok === true && delHead.nextOrder === 5
+    && delHead.changed.length === 4
+    && delHead.changed.map((row) => `${row.draftId}:${row.order}:${row.nextOrder}`).join(',')
+      === 'r-2:1:5,r-4:2:5,r-5:3:5,r-6:4:5',
+  'cancelling the first pin on the page pulls every later pin forward',
+  JSON.stringify(delHead),
+)
+check(
+  ['r-2', 'r-4', 'r-5', 'r-6'].map(rs.orderOf).join(',') === '1,2,3,4' && rs.all.orders[rBatch] === 4,
+  'page-side cancellation and composer-side deletion produce the same compact round',
+  JSON.stringify(rs.rows.map((row) => [row.ref, row.order])),
+)
+rModel = await rDetails()
+check(rModel.map((row) => row.order).join(',') === '1,2,3,4' && rModel[0].ref === 'draft-r-2' && rModel[0].requirement === '标注r-2', 'the model now reads the shifted numbers', JSON.stringify(rModel.map((row) => [row.order, row.requirement])))
+
+// 删掉最后一条（④）：前面的号不动，也不必通知任何针；下一个候选号回落到 4。
+const delTail = await jsonPost(base, 'delete', { ref: 'draft-r-6' })
+rs = await rState()
+check(delTail.ok === true && delTail.changed.length === 0 && delTail.nextOrder === 4 && rs.all.orders[rBatch] === 3 && ['r-2', 'r-4', 'r-5'].map(rs.orderOf).join(',') === '1,2,3', 'deleting the last chip keeps the earlier numbers and lowers the candidate', JSON.stringify({ changed: delTail.changed, nextOrder: delTail.nextOrder, counter: rs.all.orders[rBatch] }))
+
+// 删除时若还有一枚未出 chip 的草稿在等号，它的候选号也跟着往前收。
+const r7 = await pickR('r-7')
+const delWithProvisional = await jsonPost(base, 'delete', { ref: 'draft-r-4' })
+rs = await rState()
+const r7row = rs.rows.find((row) => row.ref === 'draft-r-7')
+check(
+  r7.order === 4 && r7.shown === false
+    && delWithProvisional.nextOrder === 3 && rs.all.orders[rBatch] === 2
+    && delWithProvisional.changed.length === 2
+    && delWithProvisional.changed[0].ref === 'draft-r-5' && delWithProvisional.changed[0].order === 2 && delWithProvisional.changed[0].provisional !== true
+    && delWithProvisional.changed[1].draftId === 'r-7' && delWithProvisional.changed[1].order === 3 && delWithProvisional.changed[1].provisional === true
+    && delWithProvisional.changed.every((row) => row.nextOrder === 3)
+    && r7row && r7row.order === 3 && r7row.shown === false,
+  'an unconfirmed draft at the tail floats the lowered candidate number too',
+  JSON.stringify({ r7, changed: delWithProvisional.changed, counter: rs.all.orders[rBatch] }),
+)
+const r7shown = await jsonPost(base, 'chip', { draftId: 'r-7' })
+rs = await rState()
+check(r7shown.ok === true && r7shown.order === 3 && rs.orderOf('r-7') === 3 && rs.all.orders[rBatch] === 3, 'its chip appears at the shifted number', JSON.stringify(r7shown))
+
+// 取消一条还没出 chip 的草稿，不改变已经连续的本轮。
+const r8 = await pickR('r-8')
+const r8drop = await jsonPost(base, 'draft', { draftId: 'r-8', remove: true, session: R })
+rs = await rState()
+check(r8.order === 4 && r8drop.ok === true && r8drop.changed.length === 0 && r8drop.nextOrder === 4 && rs.all.orders[rBatch] === 3 && rs.orderOf('r-8') === null, 'withdrawing an unconfirmed draft leaves the compacted round alone', JSON.stringify({ r8, r8drop, counter: rs.all.orders[rBatch] }))
+
+// 发送归档后释放编号：这一轮从 1 起，下一轮重新从 1 开始。
+const rSent = await jsonPost(base, 'consume', { refs: ['draft-r-2', 'draft-r-5', 'draft-r-7'] })
+rs = await rState()
+check(rSent.ok === true && !(R in rs.all.openBatches) && !(rBatch in rs.all.orders) && rs.rows.filter((row) => row.spent === true).map((row) => row.order).sort((a, b) => a - b).join(',') === '1,2,3', 'sending the round keeps its last numbers on the history rows and frees the counter', JSON.stringify({ orders: rs.rows.map((row) => [row.ref, row.order, row.spent]), all: rs.all.orders }))
+const r9 = await pickR('r-9')
+const r9shown = await jsonPost(base, 'chip', { draftId: 'r-9' })
+rs = await rState()
+check(
+  r9.batch !== rBatch && r9.order === 1 && r9shown.ok === true && r9shown.order === 1
+    && rs.all.items.some((row) => row.ref === 'draft-r-9' && row.batch === r9.batch && row.order === 1)
+    && rs.all.orders[r9.batch] === 1,
+  'the next round after sending starts again at 1',
+  JSON.stringify({ r9, r9shown }),
+)
+const rHistory = JSON.parse((await restartedDetails.execute({ ref: 'draft-r-2' })).text)
+check(rHistory.length === 1 && rHistory[0].order === 1 && rHistory[0].ref === 'draft-r-2' && rHistory[0].requirement === '标注r-2', 'the sent history keeps the number it was sent with', JSON.stringify(rHistory.map((row) => [row.ref, row.order, row.requirement])))
+
 m2.close()
 
 try { rmSync(DATA_FILE, { force: true }) } catch { /* best effort */ }
