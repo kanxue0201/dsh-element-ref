@@ -304,6 +304,8 @@ const drafts = []
 const hostOrders = {}
 const hostDrafts = []
 const HOST_BATCH = 'rb-local'
+// 置真时草稿只落库、不自动确认，用来观察宿主回复之前的本地预排号。
+let holdHostConfirm = false
 
 /**
  * Plays the host renderer: drains the page outbox over executeJavaScript and posts for it.
@@ -329,7 +331,7 @@ function pump() {
         row.order = confirmed && previous.order > 0 ? previous.order : (hostOrders[HOST_BATCH] || 0) + 1
         row.shown = confirmed
         if (!previous) hostDrafts.push(row)
-        if (!confirmed) confirmInHost(api, row)
+        if (!confirmed && !holdHostConfirm) confirmInHost(api, row)
       }
     } else if (entry.kind === 'collect') posts.push(entry.body)
   }
@@ -427,6 +429,7 @@ const run = new Function(
 const boot = () => {
   // 每次 boot 都是假宿主的一轮新账：计数器从这次恢复出来的最高号起步（真实的宿主账本本来就是这样）。
   hostDrafts.length = 0
+  holdHostConfirm = false
   const bootRows = fakeWindow.__DSH_ELEMENT_REF_BOOT__ && Array.isArray(fakeWindow.__DSH_ELEMENT_REF_BOOT__.rows)
     ? fakeWindow.__DSH_ELEMENT_REF_BOOT__.rows
     : []
@@ -1584,7 +1587,7 @@ const ordNumbers = () => ordPins().map(Number).sort((a, b) => a - b).join('|')
 pageClick(rsFresh)
 check(ordNumbers() === '1|2', 'a restored pin plus a new pick start from the passed ledger', ordPins().join('|'))
 const ordChanged = ordApi.applyCommands(JSON.stringify([{ type: 'order', draftId: 'hero-1', ref: 'draft-hero-1', order: 9 }]))
-check(ordChanged === 1 && ordNumbers() === '2|9', 'a host-assigned number moves the pin instead of leaving a duplicate', ordPins().join('|'))
+check(ordChanged === 1 && ordNumbers() === '9|10', 'a host-assigned number settles that pin and moves pending pins past it', ordPins().join('|'))
 fire(rsClass(ordHost, 'ok')[0], 'click')
 pageClick(rsLast)
 check(ordPins().includes('10'), 'the pick after a host correction continues past the highest number', ordPins().join('|'))
@@ -1652,6 +1655,143 @@ check(
   scopePins() === '1|2' && scopeApi.state().nextOrder === 3,
   'this conversation\'s delete and renumber commands close the gap on its own picker',
   JSON.stringify({ pins: scopePins(), next: scopeApi.state().nextOrder }),
+)
+
+// --- rapid consecutive picks: distinct numbers from the first paint, before any host reply ----
+flushTimers()
+pump()
+fakeWindow.__DSH_ELEMENT_REF_BOOT__ = { mode: 'pick', session: 'sess-opt', rows: [] }
+boot()
+const optApi = fakeWindow.__DSH_ELEMENT_REF__
+optApi.useHost(true)
+const optHost = rsHosts().pop()
+const optMarks = () => rsClass(optHost, 'mark')
+const optPins = () => optMarks().map((pin) => pin.textContent).join('|')
+const optA = makeNode('div')
+optA.textContent = '快速第一处'
+optA._rect = { left: 300, top: 600, right: 600, bottom: 640, width: 300, height: 40, x: 300, y: 600 }
+const optB = makeNode('div')
+optB.textContent = '快速第二处'
+optB._rect = { left: 300, top: 660, right: 600, bottom: 700, width: 300, height: 40, x: 300, y: 660 }
+root.appendChild(optA)
+root.appendChild(optB)
+const optBase = drafts.length
+pageClick(optA)
+check(
+  optPins() === '1' && optApi.state().nextOrder === 1 && optApi.state().settled.join('') === '0',
+  'a fresh pin shows a local number before the host has confirmed anything',
+  JSON.stringify({ pins: optPins(), state: optApi.state() }),
+)
+fire(rsClass(optHost, 'ok')[0], 'click')
+pageClick(optB)
+check(
+  optPins() === '1|2' && optApi.state().nextOrder === 1 && optApi.state().settled.join('') === '00' && optApi.state().committed.join('') === '10',
+  'two quick picks show different numbers before the host confirms either',
+  JSON.stringify({ pins: optPins(), state: optApi.state() }),
+)
+fire(rsClass(optHost, 'ok')[0], 'click')
+flushTimers()
+pump()
+const optSent = drafts.slice(optBase)
+check(
+  optPins() === '1|2' && optApi.state().nextOrder === 3 && optApi.state().settled.join('') === '11',
+  'host confirmations settle the same numbers without a temporary duplicate',
+  JSON.stringify({ pins: optPins(), state: optApi.state() }),
+)
+check(
+  optSent.length === 2 && new Set(optSent.map((entry) => entry.draftId)).size === 2,
+  'each quick pick is published once with its own draft id',
+  JSON.stringify(optSent.map((entry) => ({ draftId: entry.draftId, order: entry.order }))),
+)
+check(
+  JSON.parse(optApi.drain() || '[]').length === 0,
+  'settling host numbers does not send the drafts again',
+  optApi.drain(),
+)
+const optFirstId = optSent[0] && optSent[0].draftId
+const optEditBase = drafts.length
+pageClick(optA)
+check(rsClass(optHost, 'pill')[0].style.display === 'flex', 'clicking a settled element reopens its annotation')
+const optComment = rsClass(optHost, 'cinput')[0]
+optComment.value = '只改第一条'
+fire(optComment, 'input', { target: optComment })
+fire(rsClass(optHost, 'ok')[0], 'click')
+flushTimers()
+pump()
+const optEdited = drafts.slice(optEditBase)
+check(
+  optEdited.length === 1 && optEdited[0].draftId === optFirstId && optEdited[0].comment === '只改第一条',
+  'editing one annotation sends only that annotation again',
+  JSON.stringify(optEdited.map((entry) => ({ draftId: entry.draftId, comment: entry.comment }))),
+)
+
+// --- while the host has not confirmed yet: unique provisional numbers, cancel closes ranks ---
+flushTimers()
+pump()
+fakeWindow.__DSH_ELEMENT_REF_BOOT__ = { mode: 'pick', session: 'sess-hold', rows: [] }
+boot()
+const holdApi = fakeWindow.__DSH_ELEMENT_REF__
+holdApi.useHost(true)
+const holdHost = rsHosts().pop()
+holdHostConfirm = true
+const holdPins = () => rsClass(holdHost, 'mark').map((pin) => pin.textContent).join('|')
+const holdA = makeNode('div')
+holdA.textContent = '等待确认一'
+holdA._rect = { left: 300, top: 720, right: 600, bottom: 760, width: 300, height: 40, x: 300, y: 720 }
+const holdB = makeNode('div')
+holdB.textContent = '等待确认二'
+holdB._rect = { left: 300, top: 780, right: 600, bottom: 820, width: 300, height: 40, x: 300, y: 780 }
+const holdC = makeNode('div')
+holdC.textContent = '等待确认三'
+holdC._rect = { left: 300, top: 840, right: 600, bottom: 880, width: 300, height: 40, x: 300, y: 840 }
+root.appendChild(holdA)
+root.appendChild(holdB)
+root.appendChild(holdC)
+for (const node of [holdA, holdB, holdC]) {
+  pageClick(node)
+  fire(rsClass(holdHost, 'ok')[0], 'click')
+  flushTimers()
+  pump()
+}
+check(
+  holdPins() === '1|2|3' && holdApi.state().settled.join('') === '000' && holdApi.state().nextOrder === 1,
+  'three unconfirmed pins are numbered 1 2 3 locally while the host counter stays at 1',
+  JSON.stringify({ pins: holdPins(), state: holdApi.state(), host: hostDrafts }),
+)
+const holdMiddleId = hostDrafts[1] && hostDrafts[1].draftId
+holdApi.applyCommands(JSON.stringify([{ type: 'delete', ref: 'draft-' + holdMiddleId }]))
+pump()
+check(
+  holdPins() === '1|2' && holdApi.state().settled.join('') === '00' && holdApi.state().nextOrder === 1,
+  'removing a middle unconfirmed pin moves the following provisional pin forward',
+  JSON.stringify({ pins: holdPins(), state: holdApi.state() }),
+)
+confirmInHost(holdApi, hostDrafts[0])
+check(
+  holdPins() === '1|2' && holdApi.state().settled.join('') === '10' && holdApi.state().nextOrder === 2,
+  'confirming the first pin leaves the later provisional pin at 2',
+  JSON.stringify({ pins: holdPins(), state: holdApi.state() }),
+)
+check(
+  JSON.parse(holdApi.drain() || '[]').length === 0,
+  'confirming a pin sends no replacement draft over the outbox',
+  holdApi.drain(),
+)
+confirmInHost(holdApi, hostDrafts[1])
+check(
+  holdPins() === '1|2' && holdApi.state().settled.join('') === '11' && holdApi.state().nextOrder === 3,
+  'confirming the second pin settles it and advances the next candidate to 3',
+  JSON.stringify({ pins: holdPins(), state: holdApi.state() }),
+)
+const holdD = makeNode('div')
+holdD.textContent = '等待确认四'
+holdD._rect = { left: 300, top: 900, right: 600, bottom: 940, width: 300, height: 40, x: 300, y: 900 }
+root.appendChild(holdD)
+pageClick(holdD)
+check(
+  holdPins() === '1|2|3' && holdApi.state().settled.join('') === '110' && holdApi.state().nextOrder === 3,
+  'the next quick pick continues at 3 without waiting for its host number',
+  JSON.stringify({ pins: holdPins(), state: holdApi.state() }),
 )
 
 // --- layering: numbers never sit on top of the editing surfaces -------------------------------
