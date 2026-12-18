@@ -1,23 +1,12 @@
-/**
- * Renders preview/panel.html from the CSS that lib/picker.js actually injects.
- *
- * The panel lives in a shadow root inside the page, so there is no way to open it
- * in a bare browser. This script lifts the stylesheet straight out of the bundle
- * and lays the same markup over a fake page, so a screenshot shows the real thing
- * instead of a hand-copied approximation that drifts.
- */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
 const source = readFileSync(join(root, 'lib/picker.js'), 'utf8')
-
 const start = source.indexOf('style.textContent = [')
 const end = source.indexOf("].join('')", start)
 if (start === -1 || end === -1) throw new Error('could not find the injected stylesheet')
-
 const expression = source.slice(source.indexOf('[', start), end + 1)
 const css = new Function(
   'MONO_FONT',
@@ -27,8 +16,6 @@ const css = new Function(
   '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
   '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
 )
-
-// Same preset data and maths the picker uses, so the swatches are the real ones.
 const GRAYS = [
   '#ffffff', '#f7f7f8', '#efeff1', '#e6e7ea', '#d8dade', '#c6c9cf',
   '#a9aeb6', '#8b9099', '#6b7079', '#4c5057', '#2f3237', '#111827',
@@ -41,7 +28,6 @@ const ROWS = [
   { s: 0.92, v: 0.72 },
   { s: 1, v: 0.55 },
 ]
-
 function hexOf(hsv) {
   const hue = ((hsv.h % 360) + 360) % 360
   const s = Math.min(1, Math.max(0, hsv.s))
@@ -59,7 +45,6 @@ function hexOf(hsv) {
   const bytes = out.map((n) => Math.round((n + mid) * 255))
   return '#' + bytes.map((n) => n.toString(16).padStart(2, '0')).join('')
 }
-
 const row = (label, control) => `<div class="row"><span class="lbl">${label}</span>${control}</div>`
 const textCtl = (value) => `<div class="ctl"><input class="inp" value="${value}"></div>`
 const lengthCtl = (value) =>
@@ -88,7 +73,6 @@ const sidePair = (names, values, vertical, on) => `
     <div class="names">${names.map((name) => `<span>${name}</span>`).join('')}</div>
     <div class="glyphCol">${pairGlyph(vertical)}<button class="sideLock${on ? ' on' : ''}">${lockIcon}</button></div>
     <div class="fields">${values.map((value) => `<div class="numBox"><input class="inp" type="number" value="${value}"><span class="unitIn">px</span></div>`).join('')}</div>
-    
   </div>`
 const sidesGroup = (label, values, closed) => `
 <div class="sidesGroup${closed ? ' closed' : ''}">
@@ -103,7 +87,6 @@ const sidesGroup = (label, values, closed) => `
     ${sidePair(['左', '右'], [values[2], values[3]], false, true)}
   </div>
 </div>`
-
 const panel = `
 <div class="panel shown">
   <div class="phead"><span class="pnum">1</span><span class="ptag">h1 · #hero-name</span></div>
@@ -126,7 +109,6 @@ const panel = `
   </div>
   <div class="pfoot"><button class="btn">取消</button><button class="btn dark">保存</button></div>
 </div>`
-
 const pill = `
 <div class="pill shown">
   <button class="iconBtn">
@@ -139,12 +121,10 @@ const pill = `
     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
   </button>
 </div>`
-
 const grayCells = GRAYS.map((c, i) => `<button class="cp-cell${i === 4 ? ' hot' : ''}" style="background:${c}"></button>`).join('')
 const paletteCells = ROWS.map((r) =>
   Array.from({ length: 10 }, (_, c) => `<button class="cp-cell${r.s === 1 && r.v === 0.9 && c === 3 ? ' hot' : ''}" style="background:${hexOf({ h: (c / 10) * 360, s: r.s, v: r.v })}"></button>`).join(''),
 ).join('')
-
 const menuItems = ['系统默认', '无衬线 UI', '中文黑体', '衬线', '等宽', 'Georgia', 'Inter']
   .map((name, index) =>
     `<button class="menu-item${index === 1 ? ' on' : ''}"><span class="menu-text">${name}</span>` +
@@ -154,11 +134,8 @@ const menuItems = ['系统默认', '无衬线 UI', '中文黑体', '衬线', '�
     `</button>`,
   )
   .join('')
-
 const menu = `<div class="menu shown">${menuItems}</div>`
-
 const nativeSelect = `<div class="ctl"><select class="inp"><option>系统默认</option><option selected>无衬线 UI</option><option>中文黑体</option><option>衬线</option><option>等宽</option><option>Georgia</option><option>Inter</option></select></div>`
-
 const popoverPresets = `
 <div class="cp shown">
   <div class="cp-tabs"><div class="cp-tab on">预设</div><div class="cp-tab">自定义</div></div>
@@ -166,7 +143,6 @@ const popoverPresets = `
   <div class="cp-sec"><div class="cp-secname">中性</div><div class="cp-grid g6">${grayCells}</div></div>
   <div class="cp-sec"><div class="cp-secname">色板</div><div class="cp-grid">${paletteCells}</div></div>
 </div>`
-
 const popoverCustom = `
 <div class="cp shown">
   <div class="cp-tabs"><div class="cp-tab">预设</div><div class="cp-tab on">自定义</div></div>
@@ -183,7 +159,6 @@ const popoverCustom = `
     </button>
   </div>
 </div>`
-
 const html = `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -214,7 +189,6 @@ const html = `<!doctype html>
   .fake p { color: #4b5563; font-size: 15px; line-height: 1.7; margin: 0; }
   .caption { margin: 0 0 14px; font-size: 13px; color: #6b7280; }
   .note { margin: 22px 0 0; font-size: 12.5px; color: #6b7280; line-height: 1.7; }
-  /* the injected sheet hides fixed layers; show them inline for the screenshot */
   ${css}
   .panel.shown { display: flex; position: relative; left: auto; top: auto; margin: 16px 0 0; }
   .pill.shown { display: flex; position: relative; left: auto; top: auto; margin: 18px 0 0; }
@@ -250,10 +224,7 @@ const html = `<!doctype html>
 </div>
 </body>
 </html>`
-
 writeFileSync(join(root, 'preview/panel.html'), html, 'utf8')
-
-// ------------------------------------------------------------------ four-box rows close-up
 const sidesPage = `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -280,10 +251,7 @@ const sidesPage = `<!doctype html>
 </div>
 </body>
 </html>`
-
 writeFileSync(join(root, 'preview/sides.html'), sidesPage, 'utf8')
-
-// ------------------------------------------------------------------ before / after strip
 const card = (fontCtl, tone) => `
 <div class="panel shown ${tone}">
   <div class="phead"><span class="pnum">1</span><span class="ptag">h1 · #hero-name</span></div>
@@ -293,7 +261,6 @@ const card = (fontCtl, tone) => `
     ${row('文本颜色', colorCtl('rgb(0, 0, 0)', '#000000'))}
   </div>
 </div>`
-
 const compare = `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -326,7 +293,5 @@ const compare = `<!doctype html>
 </div>
 </body>
 </html>`
-
 writeFileSync(join(root, 'preview/compare.html'), compare, 'utf8')
-
 console.log('preview/panel.html written,', css.length, 'chars of injected css')

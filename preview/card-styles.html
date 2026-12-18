@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>批注卡片样式候选</title>
 <style>
-  :root {
+:root {
     --bg: #f6f7f9;
     --bubble: #ffffff;
     --line: rgba(17,24,39,.10);
@@ -26,23 +26,17 @@
     box-shadow: 0 1px 2px rgba(16,24,40,.05), 0 0 0 1px rgba(16,24,40,.04);
   }
   .said { margin: 10px 2px 0; font-size: 14px; line-height: 1.6; }
-
-  /* ---------- A：细边浅底（当前，收敛一版） ---------- */
   .a-card {
     display: block; padding: 10px 12px; border-radius: 12px;
     border: 1px solid var(--line); background: #fafbfc;
   }
   .a-head { font-family: var(--mono); font-size: 11.5px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .a-ask { margin-top: 3px; font-size: 13.5px; line-height: 1.5; }
-
-  /* ---------- B：左侧强调条，不要外框 ---------- */
   .b-card {
     display: block; padding: 2px 0 2px 12px; border-left: 2.5px solid rgba(17,24,39,.18);
   }
   .b-head { font-family: var(--mono); font-size: 11.5px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .b-ask { margin-top: 2px; font-size: 13.5px; line-height: 1.5; }
-
-  /* ---------- C：单行 chip，带序号徽标 ---------- */
   .c-card {
     display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 6px;
     border-radius: 999px; background: rgba(47,107,255,.07); border: 1px solid rgba(47,107,255,.14);
@@ -55,8 +49,6 @@
   .c-tag { font-family: var(--mono); font-size: 11.5px; color: #1f4bd8; flex: none; }
   .c-ask { font-size: 13px; flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .c-meta { flex: none; font-size: 11.5px; color: var(--ink-2); }
-
-  /* ---------- D：堆叠多张 + 紧凑行 ---------- */
   .d-card {
     display: flex; align-items: baseline; gap: 8px; padding: 8px 12px; border-radius: 12px;
     background: #fafbfc; border: 1px solid var(--line);
@@ -82,7 +74,6 @@
         <div class="said">字体变粗</div>
       </div>
     </div>
-
     <div class="cell">
       <div class="label">B · 左侧竖条，无外框（更像引用，最轻）</div>
       <div class="bubble">
@@ -93,7 +84,6 @@
         <div class="said">字体变粗</div>
       </div>
     </div>
-
     <div class="cell">
       <div class="label">C · 单行胶囊，带序号</div>
       <div class="bubble">
@@ -106,7 +96,6 @@
         <div class="said">字体变粗</div>
       </div>
     </div>
-
     <div class="cell">
       <div class="label">D · 两行紧凑，多张时堆叠</div>
       <div class="bubble">

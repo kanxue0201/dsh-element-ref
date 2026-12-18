@@ -1,9 +1,7 @@
 import sys, re
-
 path = sys.argv[1]
 tokens = sys.argv[2:]
 raw = open(path, encoding='utf-8').read()
-
 for tok in tokens:
     print(f'=== {tok} ===')
     for m in re.finditer(re.escape(tok), raw):

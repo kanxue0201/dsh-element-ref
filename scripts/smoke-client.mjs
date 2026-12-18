@@ -1,21 +1,9 @@
-/**
- * Interface-half smoke test: run lib/client.js under a stub module loader with a
- * tiny hook runtime, then check the registrations and the insert flow.
- *
- *   node scripts/smoke-client.mjs
- */
 import { readFile } from 'node:fs/promises'
-
-// --- a miniature React: createElement + the four hooks the panel uses -----------------
 function createElement(type, props, ...children) {
   return { type, props: { ...(props || {}), children: children.length === 0 ? undefined : children.length === 1 ? children[0] : children } }
 }
-
-/** The runtime a render pass collects into; hooks delegate here through `active`. */
 let active = null
-
 const depsChanged = (a, b) => !a || !b || a.length !== b.length || a.some((value, index) => !Object.is(value, b[index]))
-
 const React = {
   createElement,
   useState(initial) {
@@ -33,21 +21,17 @@ const React = {
     return active.callback(fn, deps)
   },
 }
-
-/** Render one component with a fresh hook table, settling state updates like React would. */
 async function mount(Comp, props) {
   const hooks = []
   let cursor = 0
   let dirty = true
   const effects = []
-
   const slot = (kind, initial) => {
     const at = cursor
     cursor += 1
     if (!hooks[at] || hooks[at].kind !== kind) hooks[at] = { kind, value: initial }
     return hooks[at]
   }
-
   const runtime = {
     state(initial) {
       const cell = slot('state', typeof initial === 'function' ? initial() : initial)
@@ -67,7 +51,6 @@ async function mount(Comp, props) {
       cursor += 1
       const previous = hooks[at]
       if (previous && previous.kind === 'effect' && !depsChanged(previous.deps, deps)) return
-      // Remember the deps: without this an empty-deps effect subscribes again on every pass.
       hooks[at] = { kind: 'effect', deps, cleanup: previous && previous.cleanup }
       effects.push({ at, fn, deps, cleanup: previous && previous.cleanup })
     },
@@ -80,14 +63,12 @@ async function mount(Comp, props) {
       return fn
     },
   }
-
   function renderNode(node) {
     if (node === null || node === undefined || typeof node !== 'object') return node
     if (Array.isArray(node)) return node.map(renderNode)
     if (typeof node.type === 'function') return renderNode(node.type(node.props))
     return { ...node, props: { ...node.props, children: renderNode(node.props.children) } }
   }
-
   let tree = null
   let rounds = 0
   const previousRuntime = active
@@ -114,7 +95,6 @@ async function mount(Comp, props) {
   }
   return tree
 }
-
 function walk(node, out = []) {
   if (node === null || node === undefined) return out
   if (Array.isArray(node)) {
@@ -126,7 +106,6 @@ function walk(node, out = []) {
   walk(node.props && node.props.children, out)
   return out
 }
-
 function textOf(node) {
   const parts = []
   const visit = (value) => {
@@ -144,7 +123,6 @@ function textOf(node) {
   visit(node)
   return parts.join(' ')
 }
-
 let failures = 0
 const check = (ok, label, detail) => {
   if (ok) process.stdout.write(`  ok   ${label}\n`)
@@ -153,8 +131,6 @@ const check = (ok, label, detail) => {
     process.stdout.write(`  FAIL ${label}${detail === undefined ? '' : ` - ${detail}`}\n`)
   }
 }
-
-// --- stub the browser surface the bundle touches at load -------------------------------
 const registrations = []
 const seatEffects = []
 const injectedScopes = []
@@ -173,8 +149,6 @@ const items = [{
   ancestors: 'main#app > section.plans > div#plan-pro',
   pickedAt: '2026-11-07T14:00:00.000Z',
 }]
-
-// Rounds the fake host is keeping open, served with every /items read.
 const ledger = { orders: {}, openBatches: {} }
 globalThis.fetch = async (url, options = {}) => {
   if (String(url).includes('/items')) {
@@ -185,14 +159,13 @@ globalThis.fetch = async (url, options = {}) => {
     }
   }
   if (String(url).includes('/picker.js')) {
-    return { ok: true, status: 200, text: async () => '/* picker source */' }
+    return { ok: true, status: 200, text: async () => 'picker source' }
   }
   return { ok: true, status: 200, json: async () => ({ ok: true }) }
 }
 globalThis.setTimeout = () => 0
 globalThis.clearTimeout = () => {}
 Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true, writable: true })
-
 let loaded = null
 globalThis.window = {
   __ModuleLoader__: {
@@ -201,11 +174,9 @@ globalThis.window = {
     },
   },
 }
-
 const source = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')
 const bundleUrl = new URL('../lib/client.js', import.meta.url)
 await import(`${bundleUrl.href}?smoke=${Date.now()}`).catch((error) => {
-  // The bundle expects browser globals; if evaluation failed, run the same text here.
   process.stdout.write(`  note dynamic import: ${error && error.message}\n`)
 })
 if (!loaded) {
@@ -213,9 +184,6 @@ if (!loaded) {
   fn(globalThis.window, globalThis.navigator)
 }
 check(loaded !== null, 'bundle registers a factory', loaded && loaded.id)
-// A hot update deletes the old factory and re-arrives the same script, so registration must run
-// again. A plain replay instead meets the loader's duplicate rejection: that is a no-op here, while
-// a real failure still has to announce itself.
 {
   const replayBoxes = []
   const replayDocument = {
@@ -234,7 +202,6 @@ check(loaded !== null, 'bundle registers a factory', loaded && loaded.id)
   new Function('window', 'document', 'navigator', source)(replayWindow, replayDocument, {})
   check(replayed === 1, 'a re-arrival hands the registration to the loader again')
   check(replayBoxes.length === 0, 'the loader\'s duplicate rejection is a no-op, not a boot error')
-
   const failedBoxes = []
   const failedDocument = {
     body: { appendChild(node) { failedBoxes.push(node) } },
@@ -251,19 +218,14 @@ check(source.includes("postJson('/clear'"), 'the dock close button clears the ro
 check(source.includes('cancelRound'), 'clearing the round is one named step')
 check(source.includes('clearAll'), 'the page is asked to drop its pins directly')
 check(source.includes('clearPageMarks'), 'the dock close both tells the host and wipes the page')
-// The address-row icon is the switch: pressing it must never start a round, so the direction of
-// a click comes from our own state and turning off disarms every frame.
 check(source.includes('const disarmPicker'), 'turning picking off has one named step')
 check(source.includes('if (here && isTabArmed(here)) {'), 'the switch asks the tab in front, not a global flag')
 check(source.includes('__DSH_ELEMENT_REF_SHARED__'), 'the picking flag is shared across module reloads')
 check(source.includes('const frames = allBrowserFrames()'), 'disarming reaches every sidebar tab')
 check(!source.includes('injectPicker(stale'), 'a stale picker is destroyed, never replaced')
-// Every sidebar tab keeps its own frame with a live picker; clearing only one left the tab in
-// front armed, so the page kept highlighting after a send.
 check(source.includes('function allBrowserFrames'), 'clearing looks at every sidebar browser frame')
 check(source.includes('frames.push(bridgeFrame)'), 'the bridged frame is cleared even when it is not listed')
 check(source.includes('if (cleared) return \'cleared\''), 'one cleared frame is enough to report a wipe')
-// Chips are the sentence itself now: one native reference node, no panel, no extra row.
 check(!source.includes('function chipHint'), 'the old hover hint went with the chip row')
 check(source.includes("'data-element-ref': 'dock-slot'") === false, 'no second chip surface is drawn')
 check(!source.includes('dockPanel'), 'the chip panel is gone')
@@ -305,8 +267,6 @@ check(source.includes('capturePage({'), 'the crop comes from the webview itself'
 check(source.includes('const fullPage = item.scope'), 'regions and elements are shot as the whole viewport, Codex style')
 check(source.includes('overlayHidden(true,') && source.includes("(fullPage ? 'true' : 'false') + ',' + JSON.stringify(ref) + '):true"), 'the shot tells the picker which annotation is being photographed, to keep marks on a full page and hide everything on a crop')
 check(source.includes('if (!rect || rect.width < 4 || rect.height < 4)'), 'a zero-size element is not photographed')
-// 切标签页 ≠ 用户走开了：每个标签页各记一份开关。切走时图标变灰但脚本与标号留着，
-// 切回来恢复；只有「被开着的那一页自己刷新」才作废那一轮。
 check(source.includes('const followTabs = () => {'), 'the switch follows the visible browser tab')
 check(source.includes('const on = isTabArmed(frame)'), 'each tab keeps its own switch')
 check(source.includes("beacon('arm', { path: 'tab-return' })"), 'coming back to an armed tab restores the switch')
@@ -317,7 +277,6 @@ check(source.includes("closeOnPageLoad('did-finish-load', frame)"), 'a reload en
 check(source.includes("beacon('reload-off', { reason })"), 'the reload path is logged so it can be told apart from a misfire')
 check(source.includes('if (version === 0) return'), 'a bare page is never silently upgraded back into picking')
 check(source.includes('setTabArmed(frame, false)'), 'a reload switches off only the tab that reloaded')
-
 const renderedPortals = []
 const plugin = loaded.factory((id) => {
   if (id === 'react-dom/client') return {
@@ -330,7 +289,6 @@ const plugin = loaded.factory((id) => {
   return React
 })
 check(plugin && Array.isArray(plugin.inject) && typeof plugin.apply === 'function', 'factory returns a cordis plugin', JSON.stringify(plugin && plugin.inject))
-
 const ctx = {
   effect(factory) {
     return factory()
@@ -378,13 +336,10 @@ const ctx = {
     },
   },
 }
-
 plugin.apply(ctx)
-
 const seats = registrations.map((row) => row.seat).filter(Boolean)
 check(seats.includes('conversation.composer.dock'), 'composer dock seat', seats.join(', '))
 check(!seats.some((seat) => seat.indexOf('sidebar.right.pane') === 0), 'no sidebar page seats any more', seats.join(', '))
-
 const bodies = registrations.filter((row) => row.definition)
 check(bodies.every((row) => typeof row.Body === 'function'), 'every slot registration has a component')
 check(!seats.includes('conversation.session.header.utilities'), 'no conversation header button any more')
@@ -397,8 +352,6 @@ check(
 check(registrations.some((row) => row.userTextRule && row.userTextRule.id === 'element-ref'), 'the transcript learns the wire marker')
 check(registrations.every((row) => !row.sidebarTab), 'the plugin registers no tab of its own')
 check(JSON.stringify(plugin.inject) === JSON.stringify(['slots', 'sidebarRight', 'uiConversation']), 'declares its services', JSON.stringify(plugin.inject))
-
-// --- 0.3 native surfaces: browser tab menu, chip navigation, honest web build --------------
 check(source.includes("'sidebar.right.tab.menu.item'"), 'the legacy tab menu seat is still served for older versions')
 check(source.includes("ctx.get('contextMenus')"), 'the 0.3 action channel is preferred when the service is up')
 check(source.includes('function installTabMenu'), 'the menu entry goes through a seat or the action channel, not DOM patching')
@@ -411,10 +364,8 @@ check(source.includes('data-element-ref-card'), 'the transcript pill can be clic
 check(source.includes('const REVEAL_SCRIPT'), 'revealing scrolls the element into view and outlines it')
 check(source.includes("beacon('arm', { path: 'no-frame', webFrame: hasBrowserFrame() })"), 'the web build explains why picking cannot start')
 check(source.includes('[{ params: { url: address } }'), 'opening the browser tab prefers the 0.3 parameter shape')
-
 const referenceSource = registrations.find((row) => row.referenceSource)
 check(!!referenceSource, 'the @element source is registered with the trigger service')
-
 const tabMenuRow = registrations.find((row) => row.definition && row.definition.name === 'sidebar.right.tab.menu.item')
 check(!!tabMenuRow, 'the tab menu entry is registered', JSON.stringify(registrations.filter((row) => row.definition).map((row) => row.definition.name)))
 check(tabMenuRow && tabMenuRow.definition.id === 'dsh-element-ref:tab-menu', 'the entry has a namespaced id')
@@ -427,14 +378,10 @@ check(tabItem && tabItem.props && tabItem.props.role === 'menuitem' && tabItem.p
 check(tabItem && tabItem.props.children === '拾取元素', 'the entry says what it does')
 tabItem.props.onClick({ stopPropagation() {} })
 check(tabDismissed === 1, 'choosing the entry closes the menu')
-
-// --- chips belong to the conversation they were picked in --------------------------------
 const clientSource = source
 check(clientSource.includes('function ownsSession'), 'chips know their owning conversation')
 check(clientSource.includes('function visibleItems(sessionId)'), 'the chip list is scoped by conversation')
 check(clientSource.includes('visibleItems(visibleSessionId())'), 'the row and the send button read the live conversation')
-// The button belongs to React: a `disabled` written from here survives every re-render that
-// keeps the prop false, so the composer stays dead until a reload (0.10.1 regression).
 check(!/\.disabled\s*=\s*true/.test(clientSource), 'the send gate never disables the app owned button')
 check(clientSource.includes('composerEditable(onScreenCard())'), 'the draft is read from the card on screen')
 check(clientSource.includes('if (owner && !entry.body.session) entry.body.session = owner'), 'a pick reports the conversation it happened in')
@@ -453,9 +400,6 @@ check(
   'an emptied editor spends the round exactly once',
 )
 check(clientSource.includes('function stripAllMarkers'), 'clearing the round clears the sentence too')
-// --- the hero composer names its own conversation ----------------------------------------
-// The app paints the id on the area that holds the composer and draws no session slot there,
-// so the pick has to read the id off the page before it can reach for a chip verb.
 check(clientSource.includes('data-conversation-session'), 'the composer area itself says which conversation it is')
 check(
   clientSource.indexOf('const areaId = areaSessionId(card)') < clientSource.indexOf('seat = card.querySelector'),
@@ -470,8 +414,6 @@ check(
   clientSource.includes("beacon('hero-bridge'"),
   'a build without that slot reports itself instead of failing the plugin',
 )
-// The id lookup is not the only documented route to a Session scope: a binding carries the very
-// ctx the app passes around, and a task opened a moment ago may answer only that one.
 check(
   clientSource.includes("via = 'binding'"),
   'a session that the id lookup cannot reach is still reached through its binding',
@@ -480,8 +422,6 @@ check(
   /try \{ actx = sessions\.scope\(sessionId\) \|\| undefined \} catch \(error\) \{ actx = undefined \}/.test(clientSource),
   'a throwing id lookup still lets the binding route try',
 )
-// The face asks its own editor for the caret, so a pick lands in a composer that never mounted a
-// seat (the hero row). The actions a seat captured stay as the fallback only.
 check(clientSource.includes('capture: () => {'), 'the face can note its own insertion point')
 check(
   clientSource.indexOf("let captureVia = 'face'") < clientSource.indexOf("captureVia = 'actions'") &&
@@ -490,7 +430,6 @@ check(
 )
 check(!clientSource.includes("why: 'no-actions'"), 'a composer without captured actions still gets a chip')
 check(clientSource.includes("beacon('chip-span', { ok: true, via: captureVia"), 'the capture route is on the record')
-// --- a pick waits for its composer before it degrades to plain text ----------------------
 check(clientSource.includes('const CHIP_GRACE_MS = 2000'), 'a named conversation waits for its own chip rail')
 check(clientSource.includes("beacon('chip-wait'"), 'the wait is on the record')
 check(clientSource.includes("beacon('chip-degrade'"), 'the degrade is on the record too')
@@ -499,7 +438,6 @@ check(
   clientSource.includes("if (!key || key === NEW_TASK_KEY) return insertMarker(item) ? 'text' : false"),
   'an unnamed composer degrades at once instead of holding the draft empty',
 )
-// --- spans are counted in the draft's own units, where a chip is one character -----------
 check(clientSource.includes('function draftUnitWalk'), 'the composer is counted in draft units')
 check(clientSource.includes('function draftLengthIn'), 'the end of the draft is measured, not assumed')
 check(
@@ -512,7 +450,6 @@ check(
   !clientSource.includes('Math.min(at, snapshot.draft.length)'),
   'a rebuilt span no longer measures the clipboard projection',
 )
-// --- taking one marker out must not take the chips beside it with it ---------------------
 check(clientSource.includes('function findMarkerSpan'), 'a marker is located in the composer itself')
 check(clientSource.includes('function spliceMarker'), 'and spliced out on its own span')
 check(clientSource.includes("beacon('marker-splice'"), 'the splice reports what it did')
@@ -528,8 +465,6 @@ check(clientSource.includes("beacon('restore-layer'"), 'the read-only pin layer 
 check(!clientSource.includes('function DockRow'), 'the old chip row is gone for good')
 check(!clientSource.includes('function mountDock'), 'nothing is mounted above the input any more')
 check(clientSource.includes('function installSessionSync()'), 'session bookkeeping runs without UI')
-
-// --- the composer seat is a hidden marker; the chip row is the visible surface ---------
 const actions = {
   captureInsertion: () => ({ draftRev: 3 }),
   insertText() { return true },
@@ -544,8 +479,6 @@ check(
   bridgeNode !== null && bridgeNode.props && bridgeNode.props['data-session'] === 's1',
   'the marker carries the session id the send path reads',
 )
-
-// --- prompt assembly, the only thing a send can produce -------------------------------
 const { buildPrompt, buildFinalPrompt, chipTipText, detectSpanOf, chipOccurrenceOf, orphanMarkersIn } = plugin.__test
 check(
   chipTipText({ requirement: '把按钮改成蓝色', comment: 'ignored' }) === '把按钮改成蓝色',
@@ -577,7 +510,6 @@ check(
   chipOccurrenceOf([{ source: 'element', ref: '1~draft-a' }], 'draft-x') === undefined,
   'a ref with no chip on screen deletes nothing',
 )
-// --- a chip restored by the app's draft, with no ledger row left behind it --------------
 const orphanSeen = new Map()
 const orphanDraft = '@[<p> 1](dsh-element:1~gone) 和 @[<h1> 2](dsh-element:2~live)'
 const liveOnly = (ref) => ref === 'live'
@@ -617,12 +549,8 @@ const bareRegion = buildPrompt({ ...items[0], scope: 'region', tag: 'region', re
 check(bareRegion.includes('我的要求：未填写（仅标记区域）'), 'a bare region is named as a region', bareRegion.slice(-120))
 const barePage = buildPrompt({ ...items[0], scope: 'page', tag: 'page', requirement: '', comment: '', adjustments: {} }, false)
 check(barePage.includes('我的要求：未填写（仅标记页面）'), 'a bare page is named as a page', barePage.slice(-120))
-
 const styleOnly = buildPrompt(items[0], true)
 check(styleOnly.includes('只调整下面这个元素的视觉样式'), 'style-only variant')
-
-// The card headline carries the one source clue that tells the user which file this is, and
-// nothing more: the rest of the hint stays in the message block.
 const { shortSource, quoteTextFor } = plugin.__test
 check(shortSource({ source: 'react /src/components/Hero.tsx:12:5 | react-comp Hero < App' }) === 'Hero.tsx:12', 'react hint shortens to file:line', shortSource({ source: 'react /src/components/Hero.tsx:12:5' }))
 check(shortSource({ source: 'vue /src/App.vue (App)' }) === 'App.vue', 'vue hint shortens to the file')
@@ -632,13 +560,9 @@ check(shortSource({}) === '' && shortSource({ source: '' }) === '', 'no hint, no
 check(quoteTextFor(items[0], false, 0).startsWith('<button class="cta"> 文本“Go Pro”（Pricing.tsx:42）'), 'the card headline ends with the source file', quoteTextFor(items[0], false, 0))
 const pageRow = quoteTextFor({ scope: 'page', tag: 'page', text: '首页', source: 'react /src/pages/Home.tsx:1:1' }, false, 0)
 check(!pageRow.includes('Home.tsx'), 'a page annotation shows no source file', pageRow)
-
-// A named object (data-dsh-annotatable) is called by its name on the card and in the block.
 const namedRow = { ...items[0], name: '销量图' }
 check(quoteTextFor(namedRow, false, 0).startsWith('「销量图」<button class="cta">'), 'the card names the object first', quoteTextFor(namedRow, false, 0))
 check(buildPrompt(namedRow, false).includes('对象名：销量图'), 'the block names the object for the model')
-
-// --- an element inside a same-origin iframe, and a border the preview could not show ---------
 {
   const frameRow = {
     ...items[0], frame: { selector: 'iframe#story', page: 'http://127.0.0.1:3210/iframe.html', title: 'Story', src: '/iframe.html' },
@@ -652,8 +576,6 @@ check(buildPrompt(namedRow, false).includes('对象名：销量图'), 'the block
   const plainBlock = buildPrompt({ ...items[0], frame: null, previewLimits: '' }, false)
   check(!plainBlock.includes('所在框架：') && !plainBlock.includes('预览受限：'), 'top-page rows carry neither line', plainBlock)
 }
-
-// --- the model's page reads: a self-contained script the renderer runs in the visible tab -----
 {
   const { inspectScript, runJobInFrame } = plugin.__test
   check(typeof inspectScript === 'function' && typeof runJobInFrame === 'function', 'the inspect script and runner are exposed')
@@ -687,23 +609,18 @@ check(buildPrompt(namedRow, false).includes('对象名：销量图'), 'the block
   const read = (job) => JSON.parse(new Function('document', 'getComputedStyle', 'location', 'innerWidth', 'innerHeight', `return ${inspectScript(job)}`)(
     document, getComputedStyle, { href: 'http://localhost:5173/pricing' }, 1280, 800,
   ))
-
   const resolved = read({ type: 'inspect', selector: '#plan-pro > button.cta', expect: null })
   check(resolved.ok === true && resolved.found === true && resolved.count === 1 && resolved.tag === 'button' && resolved.classes === 'cta', 'resolve reads the matched element', JSON.stringify(resolved).slice(0, 200))
   check(resolved.text === 'Go Pro now' && resolved.page === 'http://localhost:5173/pricing' && resolved.viewport.width === 1280, 'resolve reads the text and the page')
   check(resolved.outerHTML === '<button class="cta">Go Pro now</button>', 'the snapshot drops the picker\'s own attributes', resolved.outerHTML)
   check(JSON.stringify(resolved.rect) === JSON.stringify({ x: 10, y: 21, width: 100, height: 40 }) && resolved.styles['font-size'] === '14px' && resolved.styles.margin === '0px auto', 'resolve rounds the box and keeps every computed value')
-  // The element's own DOM id must not be called `id`: the answer is wrapped with the job envelope's
-  // id, and a page id like “chat-submit-button” would overwrite it (Number() → NaN, tool times out).
   check(resolved.elementId === 'cta-button' && resolved.id === undefined, 'the page id travels as elementId, not as the envelope id', JSON.stringify({ elementId: resolved.elementId, id: resolved.id }))
   check(source.includes('{ ...answer, id: job.id }'), 'the renderer posts the job id last')
   check(resolved.preview === true && sheet.textContent === sheetBefore, 'the preview sheet is lifted for the read and put back', sheet.textContent)
-
   const missing = read({ type: 'inspect', selector: '.hero h1', expect: null })
   check(missing.ok === true && missing.found === false && missing.count === 0, 'a resolve that matches nothing is still an answer', JSON.stringify(missing))
   const invalid = read({ type: 'inspect', selector: 'a[', expect: null })
   check(invalid.ok === false && /invalid selector/.test(invalid.error), 'a bad selector is reported, not thrown', JSON.stringify(invalid))
-
   const good = read({ type: 'inspect', selector: '#plan-pro > button.cta', expect: { styles: { color: '#a25757', 'font-size': '14px', padding: '12px 16px', 'font-weight': '600', 'background-color': '#2f6bff80', 'border-radius': '8px', margin: '0 auto' }, text: 'Pro', count: 1 } })
   check(good.ok === true && good.checks.every((c) => c.ok), 'verify passes the asked values in any spelling', JSON.stringify(good.checks))
   const bad = read({ type: 'inspect', selector: '#plan-pro > button.cta', expect: { styles: { color: '#000' }, text: 'Basic', count: 2 } })
@@ -715,7 +632,6 @@ check(buildPrompt(namedRow, false).includes('对象名：销量图'), 'the block
   check(absent.ok === false && absent.checks[0].kind === 'count' && absent.checks[0].actual === 0 && /matches nothing/.test(absent.error), 'a verify against nothing fails with the count', JSON.stringify(absent))
   const picked = read({ type: 'inspect', selector: '.many', pickText: 'now', expect: { count: 2 } })
   check(picked.ok === true && picked.count === 2 && picked.text === 'Go Pro now', 'pickText chooses the match carrying the text', JSON.stringify(picked))
-
   const frame = { executeJavaScript: async (script) => new Function('document', 'getComputedStyle', 'location', 'innerWidth', 'innerHeight', `return ${script}`)(document, getComputedStyle, { href: 'http://localhost:5173/pricing' }, 1280, 800) }
   const realTimeout = globalThis.setTimeout
   globalThis.setTimeout = (fn) => { Promise.resolve().then(fn); return 0 }
@@ -730,8 +646,6 @@ check(buildPrompt(namedRow, false).includes('对象名：销量图'), 'the block
     globalThis.setTimeout = realTimeout
   }
 }
-
-// --- several annotations travel as one ordered request --------------------------------
 items[0].order = 1
 items.push({
   ref: 'el-2',
@@ -752,16 +666,11 @@ check(batch.includes('只修改下面这几处元素'), 'batch request says seve
 check(batch.indexOf('【第 1 处】') < batch.indexOf('【第 2 处】'), 'sections follow annotation order')
 check(batch.includes('要改成：') && batch.includes('字号：64px'), 'style adjustments travel with the request')
 check(batch.includes('我的要求：标题再大一点'), 'each annotation keeps its own comment')
-
-// Deleting the copy reads as an instruction, not as an empty row.
 const cleared = buildPrompt([{ ...items[0], adjustments: { 文本: '' } }], false)
 check(cleared.includes('文本：清空'), 'a cleared copy is spelled out in the request')
-
 const typed = buildFinalPrompt(batchOrdered, '顺便把间距收一收')
 check(typed.startsWith(batch), 'typed text rides behind the chips, never inside them')
 check(typed.trimEnd().endsWith('顺便把间距收一收'), 'typed text closes the message')
-
-// --- a page draft carries its intent in `comment`, not `requirement` -------------------
 const savedItems = items.slice()
 items.length = 0
 items.push({
@@ -795,8 +704,6 @@ check(draftText.includes('我的要求：变大'), 'a half-written annotation st
 check(!source.includes("'页面里'"), 'the half-written badge left with the chip panel')
 items.length = 0
 for (const row of savedItems) items.push(row)
-
-// --- 区域批注（Shift 框选）在提示词里是一片地方，不是某个元素 ------------------------
 const regionItem = {
   ref: 'draft-r1',
   draftId: 'r1',
@@ -817,8 +724,6 @@ const regionText = buildPrompt(regionItem, false)
 check(regionText.includes('<region> 220×140 区域（页面 100,120 - 320,260）'), 'a region row is told as a box, not an element', regionText.slice(0, 120))
 check(regionText.includes('区域内容：留白太多'), 'a region row carries the words inside the box')
 check(!regionText.includes('元素选择器：'), 'a region row has no selector')
-
-// --- the picker itself offers the annotation UI ---------------------------------------
 const pickerSource = await readFile(new URL('../lib/picker.js', import.meta.url), 'utf8')
 check(
   pickerSource.includes("'正在批注 · ' + count") && pickerSource.includes('function buildToolbar()')
@@ -842,11 +747,7 @@ check(pickerSource.includes('function onRegionMove'), 'the drag draws a live ban
 check(source.includes("item.scope === 'region'"), 'the client knows how to describe a region row')
 check(pickerSource.includes('adjustments: mark.adjustments'), 'the picker reports the style adjustments')
 check(pickerSource.includes('comment: mark.comment'), 'the picker reports the comment')
-
-// A session with no captured composer must not touch anyone else's draft.
 check(source.includes('inputs.get(sessionId)'), 'insertion only targets a session the dock has captured')
-
-// --- picking from the sidebar browser's address row -----------------------------------
 let injected = null
 let injectCount = 0
 let destroyed = 0
@@ -856,13 +757,8 @@ const frames = [{
   getURL: () => PAGE_URL,
   getBoundingClientRect: () => ({ width: 900, height: 700, top: 40, left: 0, right: 1200 }),
   executeJavaScript(source) {
-    // Every probe asks whether the page still holds a live picker, in one of two shapes: the
-    // one-liner used before, or the ARMED_PROBE function that also understands older pickers.
-    // The veto flag is poked before every injection; it is not an install.
     if (source.indexOf('__DSH_ELEMENT_REF_OFF__') !== -1) return Promise.resolve(true)
     if (source === 'String(location.href)') return Promise.resolve(PAGE_URL)
-    // The restore pass reads what is installed as JSON. The stand-in page only ever runs the
-    // interactive picker, so report it that way.
     if (source.indexOf('JSON.stringify({mode:') !== -1) {
       return Promise.resolve(page.armed ? JSON.stringify({ mode: 'pick', installed: true, version: 155 }) : '')
     }
@@ -880,7 +776,6 @@ const frames = [{
   },
   addEventListener() {},
 }]
-
 function fakeElement(tag) {
   const handlers = {}
   const attrs = {}
@@ -932,11 +827,8 @@ function fakeElement(tag) {
   })
   return element
 }
-
 const bodyElement = fakeElement('body')
 const composerCard = fakeElement('div')
-
-// The address row the plugin docks into: [back][addressBox > input][external]
 const toolbarRow = fakeElement('div')
 const addressBox = fakeElement('div')
 const addressInput = fakeElement('input')
@@ -950,13 +842,10 @@ toolbarRow.querySelector = (selector) => {
   if (sel.indexOf('addressBox') !== -1) return addressBox
   return sel.indexOf('input') !== -1 ? addressInput : null
 }
-
-// 定时任务页那种工具条：同样带 toolbar 类名和一个搜索框，但不是地址行。
 const searchRow = fakeElement('form')
 const searchInput = fakeElement('input')
 searchRow.appendChild(searchInput)
 searchRow.querySelector = (selector) => (String(selector).indexOf('input') !== -1 ? searchInput : null)
-
 globalThis.document = {
   body: bodyElement,
   createElement: (tag) => fakeElement(tag),
@@ -964,7 +853,6 @@ globalThis.document = {
   querySelectorAll: (selector) => {
     const text = String(selector)
     if (text.indexOf('toolbar') !== -1) return [searchRow, toolbarRow]
-    // The chip row asks which composer is on screen; one card is mounted here.
     if (text.indexOf('data-composer-card') !== -1) return [composerCard]
     if (text.indexOf('data-element-ref="seat"') !== -1) return []
     return frames
@@ -978,10 +866,6 @@ globalThis.document = {
 }
 globalThis.setInterval = () => 0
 globalThis.clearInterval = () => {}
-
-// --- which conversation a pick belongs to, decided the way the app decides it --------------
-// A brand-new task draws no session slot around the hero composer, so the area itself is the
-// only honest source. These are the DOM shapes a pick can meet, in the order it must prefer them.
 const { visibleOwner, areaSessionId } = plugin.__test
 const areaNode = fakeElement('div')
 areaNode.setAttribute('data-conversation-session', 'sess-abc')
@@ -1015,8 +899,6 @@ check(
   unmarked.from === 'no-seat' && unmarked.key === 'new-task',
   'a composer with no id anywhere is the unnamed task, never the last conversation',
 )
-// Seats for other conversations stay mounted behind the visible one; that must not make this
-// nameless composer belong to whichever session answered last.
 const originalAll = globalThis.document.querySelectorAll
 globalThis.document.querySelectorAll = (selector) => (String(selector).includes('data-element-ref="seat"')
   ? [seatMarker, seatMarker, seatMarker]
@@ -1031,15 +913,12 @@ composerCard.closest = originalClosest
 composerCard.querySelector = originalInCard
 if (originalClosest === undefined) delete composerCard.closest
 if (originalInCard === undefined) delete composerCard.querySelector
-
-// apply() mounts the toolbar icon; a second ctx object drives that path on purpose.
 plugin.apply({
   effect(factory) { return factory() },
   slots: ctx.slots,
   sidebarRight: ctx.sidebarRight,
   sidebarRightTabs: ctx.sidebarRightTabs,
 })
-
 const pickButton = toolbarRow.children.find(
   (node) => node.tagName === 'button' && node.getAttribute('data-element-ref') === 'toolbar',
 )
@@ -1065,31 +944,22 @@ check(
   pickButton !== undefined && bodyElement.children.indexOf(pickButton) === -1,
   'toolbar icon never floats on the body',
 )
-
-// The picks live in the sentence itself now: nothing is mounted above the input any more, so
-// there is no second surface that could repeat them.
 check(renderedPortals.length === 0, 'nothing is mounted above the composer', String(renderedPortals.length))
 const toolbarButton = pickButton
 check(toolbarButton !== undefined && typeof toolbarButton.click === 'function', 'toolbar icon renders a button')
 check(toolbarButton && toolbarButton.style.cursor === 'pointer', 'toolbar icon looks clickable')
 check(toolbarButton && toolbarButton.style.flex === 'none', 'toolbar icon never shrinks the row')
-
 toolbarButton.click()
 for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve))
-check(typeof injected === 'string' && injected.includes('/* picker source */'), 'toolbar icon injects the picker', String(injected).slice(0, 40))
+check(typeof injected === 'string' && injected.includes('picker source'), 'toolbar icon injects the picker', String(injected).slice(0, 40))
 check(injectCount === 1 && page.armed, 'toolbar icon arms picking once', `inject=${injectCount} armed=${page.armed}`)
 check(toolbarButton.getAttribute('aria-pressed') === 'true', 'armed icon is pressed for assistive tech')
 check(toolbarButton.style.background === '#1890ff', 'armed icon turns accent blue', toolbarButton.style.background)
-
-// Pressing it again must leave pick mode rather than stacking a second picker.
 toolbarButton.click()
 for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve))
 check(destroyed === 1 && injectCount === 1, 'toolbar icon toggles picking off', `destroyed=${destroyed} inject=${injectCount}`)
 check(page.armed === false, 'picking off leaves the page unarmed')
 check(toolbarButton.getAttribute('aria-pressed') === 'false', 'disarmed icon drops the pressed state')
-
-// Put a pending chip for this page in the ledger: turning picking off must not let the read-only
-// pin layer sneak back onto the page afterwards.
 items.push({ ref: 'el-tool-pin', order: 2, page: PAGE_URL, pageTitle: 'Example', selector: '#late', tag: 'p', text: 'late', session: '' })
 await plugin.__test.store.refresh()
 await plugin.__test.ensureRestoreLayers()
@@ -1098,9 +968,6 @@ check(
   'turning picking off never redraws numbers on the page afterwards',
   `inject=${injectCount} destroyed=${destroyed}`,
 )
-
-// The page can still be picking while our flag says off (a probe raced a reload). A press on the
-// grey icon then means "stop"; injecting is exactly what used to start it again.
 page.armed = true
 injectCount = 0
 destroyed = 0
@@ -1111,9 +978,6 @@ check(
   'a grey icon pressed on a still-armed page stops it instead of starting it',
   `destroyed=${destroyed} inject=${injectCount} armed=${page.armed}`,
 )
-
-// Esc ends picking inside the page itself. The switch must notice, and the numbers must stay off
-// even though this page still has a pending chip.
 injectCount = 0
 toolbarButton.click()
 for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve))
@@ -1127,16 +991,10 @@ check(
 )
 items.pop()
 await plugin.__test.store.refresh()
-
-// Nothing open yet: pressing the icon brings the browser page up instead of failing.
 frames.length = 0
 toolbarButton.click()
 for (let i = 0; i < 3; i += 1) await new Promise((resolve) => setImmediate(resolve))
 check(registrations.some((row) => row.opened === 'browser'), 'toolbar icon opens the sidebar browser when none is open', JSON.stringify(registrations.filter((row) => row.opened)))
-
-// A chip carries a stable ref, and clicking it is handled by the trigger service: the installed
-// source must answer "yes, I took it" once the picker seat is up (it was installed by the second
-// apply above, together with the page-side reveal helper).
 const chipSource = registrations.find((row) => row.referenceSource && row.referenceSource.openReference)
 check(!!chipSource, 'the @element source exposes a chip-click hook')
 check(
@@ -1147,9 +1005,6 @@ check(
   chipSource && chipSource.referenceSource.openReference({}, { ref: '' }) === false,
   'a chip without a ref is left alone',
 )
-
-// DSH 0.3 draws context menus from registered actions (keyboard navigation, theme, separators
-// are all native). When that service is up the entry must be an action, not a hand-drawn row.
 const menuContributions = []
 const tabSeatBefore = registrations.filter((row) => row.seat === 'sidebar.right.tab.menu.item').length
 plugin.apply({
@@ -1185,15 +1040,12 @@ check(
   registrations.filter((row) => row.seat === 'sidebar.right.tab.menu.item').length === tabSeatBefore,
   'the action route never double-draws a custom row',
 )
-
-// --- chips are the record, page pins are only the picture --------------------------------
 {
   const {
     store, pageKeyOf, urlOfFrame, pickerRow, restorableRows, nextOrderFor, ensureRestoreLayers,
     restoreLayers, restoreDismissed, visibleSessionId, frameForJob, announceOrder, draftNumberReady,
     renumberCommands, announceRenumber, announceNext, postQueued, reconcileChipNumbers, occurrenceIsFor, cardMarkup,
   } = plugin.__test
-  // 热更新期间新旧两半可能各跑各的：新宿主用 shown 区分候选号和定号，旧宿主不带 shown、落库即定号。
   check(
     draftNumberReady({ shown: true }, 3)
       && draftNumberReady({ ref: 'draft-old', order: 2 }, 2)
@@ -1234,7 +1086,6 @@ check(
   composerCard.querySelector = () => null
   await store.refresh()
   check(visibleSessionId() === R, 'the restore tests have a named conversation on screen', visibleSessionId())
-
   check(
     pageKeyOf(PAGE_TWO) === pageKeyOf('https://two.test/path/?x=1#section'),
     'a page keeps its identity across a trailing slash and a #fragment',
@@ -1270,8 +1121,6 @@ check(
   )
   check(nextOrderFor(R) === 4, 'the next pick of an open round continues after the host counter', nextOrderFor(R))
   check(nextOrderFor('sess-x') === 0 && nextOrderFor('') === 0, 'a conversation without an open round starts from its own picker')
-
-  // A stand-in guest page: remembers which picker version is installed and what a boot asked it to draw.
   function makeGuest(url) {
     const state = { url, picker: null, injected: [], destroyed: 0, handlers: {}, calls: [] }
     const frame = {
@@ -1308,7 +1157,6 @@ check(
   const guestTwo = makeGuest('https://two.test/path/?x=1#section')
   const guestThree = makeGuest('https://three.test/unrelated')
   frames.push(guestOne.frame, guestTwo.frame, guestThree.frame)
-
   await ensureRestoreLayers()
   check(guestOne.state.picker && guestOne.state.picker.mode === 'restore', 'a page with pending chips gets its read-only pin layer', JSON.stringify(guestOne.state.picker && guestOne.state.picker.mode))
   check(guestTwo.state.picker && guestTwo.state.picker.mode === 'restore', 'the other page of the same round gets its own layer')
@@ -1329,24 +1177,18 @@ check(
     'the second page is drawn with number 2, not renumbered from 1',
     JSON.stringify(guestTwo.state.injected[0] && guestTwo.state.injected[0].boot.rows.map((row) => row.order)),
   )
-
   await ensureRestoreLayers()
   check(
     guestOne.state.injected.length === 1 && guestTwo.state.injected.length === 1,
     'a layer that already shows the right pins is not injected again',
     `one=${guestOne.state.injected.length} two=${guestTwo.state.injected.length}`,
   )
-
-  // The user opens picking on page one: that live picker is left alone, even while other pages redraw.
       guestOne.state.picker = { mode: 'pick', version: 155, installed: true }
   items.push({ ref: 'r-a4', order: 4, batch: 'rb1', scope: 'element', selector: '#d', page: PAGE_ONE, requirement: '再加一处', session: R })
   ledger.orders.rb1 = 4
   await store.refresh()
   await ensureRestoreLayers()
   check(guestOne.state.injected.length === 1 && guestOne.state.picker.mode === 'pick', 'an interactive picker is never painted over')
-
-  // Leaving picking (switch off / Esc): the pins go with the picker and nothing is drawn back,
-  // even when the ledger changes or the page reloads. The chips stay in the composer.
   guestOne.state.picker = null
   restoreDismissed.add(guestOne.frame)
   await ensureRestoreLayers()
@@ -1363,9 +1205,6 @@ check(
     'a page that was left keeps its pins away after a reload too',
     JSON.stringify({ injected: guestOne.state.injected.length, picker: guestOne.state.picker && guestOne.state.picker.mode }),
   )
-
-  // Opening picking again clears that choice. Its new interactive picker holds the chip numbers,
-  // including the pick added while picking was on.
   restoreDismissed.delete(guestOne.frame)
   guestOne.state.picker = null
   await ensureRestoreLayers()
@@ -1380,8 +1219,6 @@ check(
     JSON.stringify(guestOne.state.picker && guestOne.state.picker.boot.rows.map((row) => row.order)),
   )
   check(guestOne.state.destroyed === 0, 'a reload alone never asks the page to withdraw drafts', String(guestOne.state.destroyed))
-
-  // Removing a chip changes the picture: the installed layer is rebuilt with the remaining numbers.
   items.splice(items.findIndex((row) => row.ref === 'r-a4'), 1)
   await store.refresh()
   await ensureRestoreLayers()
@@ -1390,8 +1227,6 @@ check(
     'removing a chip redraws the layer without its number',
     JSON.stringify({ injected: guestOne.state.injected.length, rows: guestOne.state.picker && guestOne.state.picker.boot.rows.map((row) => row.order) }),
   )
-
-  // Switching conversations swaps the pins: only that conversation's chips are shown on each page.
   restoreArea.setAttribute('data-conversation-session', 'sess-other')
   await store.refresh()
   await ensureRestoreLayers()
@@ -1407,7 +1242,6 @@ check(
     'taking pins away never withdraws chips',
     guestTwo.state.lastDestroy,
   )
-
   restoreArea.setAttribute('data-conversation-session', R)
   items.splice(0, items.length,
     { ref: 'r-sent', order: 1, batch: 'rb0', page: PAGE_ONE, selector: '#old', session: R, spent: true },
@@ -1421,13 +1255,9 @@ check(
     JSON.stringify({ destroyed: guestOne.state.destroyed, picker: guestOne.state.picker && guestOne.state.picker.mode }),
   )
   check(guestOne.state.destroyed === 1 && /keepDrafts:\s*true/.test(guestOne.state.lastDestroy || ''), 'clearing pins leaves the host rows alone')
-
-  // Live checks follow the page named on the chip, not whichever tab happens to be last.
   check(await frameForJob({ page: 'https://two.test/path?x=1#again' }) === guestTwo.frame, 'a job for a page goes to the frame showing that page')
   check(await frameForJob({ page: 'https://ONE.test/page/#top' }) === guestOne.frame, 'the page match ignores host case, a trailing slash and the fragment')
   check(await frameForJob({}) === guestThree.frame, 'a job without a page still asks the visible frame')
-
-  // The host's authoritative number is announced to whatever layer is up.
   guestThree.state.calls.length = 0
   announceOrder('d7', 'draft-d7', 7)
   const orderCall = guestThree.state.calls.find((code) => code.indexOf('applyCommands') !== -1)
@@ -1440,8 +1270,6 @@ check(
     'the host-assigned number is pushed to the pickers as an order command',
     JSON.stringify(announced || orderCall),
   )
-
-  // --- deleting one annotation closes the gap in the round ------------------------------
   const readCommands = (state) => {
     const out = []
     for (const code of state.calls) {
@@ -1450,7 +1278,7 @@ check(
         const inner = JSON.parse(code.slice(code.indexOf('applyCommands(') + 'applyCommands('.length, code.lastIndexOf(') : 0')))
         const list = JSON.parse(inner)
         if (Array.isArray(list)) out.push(...list)
-      } catch { /* not a command call */ }
+      } catch {   }
     }
     return out
   }
@@ -1482,7 +1310,6 @@ check(
       && list[0].nextOrder === 5 && list[1].ref === 'draft-r-4' && list[1].order === 3
   })
   check(movedCount === 2 && movedAll, 'every open page is told the new numbers of the pins that moved', JSON.stringify(guestOne.state.calls))
-
   guestOne.state.calls.length = 0
   guestTwo.state.calls.length = 0
   announceNext(guestTwo.frame, 3)
@@ -1501,8 +1328,6 @@ check(
     }),
     'a retried deletion without a frame resets the candidate on every page',
   )
-
-  // A queued removal sends the receipt's renumber list to every page and the next number to its own.
   {
     const originalFetch = globalThis.fetch
     const posted = []
@@ -1542,8 +1367,6 @@ check(
       globalThis.fetch = originalFetch
     }
   }
-
-  // Native chips freeze their number at insert time; the client rewrites them to follow the ledger.
   const chipItems = [
     { ref: 'draft-r-2', order: 1, tag: 'a', requirement: '第一处' },
     { ref: 'draft-r-4', order: 3, tag: 'span', requirement: '第四处' },
@@ -1606,8 +1429,6 @@ check(
       'a refused rewrite reports no change so the next tick tries again',
     )
   }
-
-  // Put the stage back for any later block.
   frames.length = 0
   items.splice(0, items.length)
   ledger.orders = {}
@@ -1615,8 +1436,6 @@ check(
   delete composerCard.closest
   delete composerCard.querySelector
 }
-
-// --- the floating toolbar asks the sidebar for close / clear / send --------------------------
 {
   const {
     store, drainOutbox, handleToolbarAction, sendRoundFromToolbar, toolbarState, SHARED_ROOT, inputs,
@@ -1641,7 +1460,6 @@ check(
   ledger.openBatches = { [TOOL]: 'tb1' }
   await store.refresh()
   check(plugin.__test.visibleSessionId() === TOOL, 'the toolbar tests have a named conversation on screen')
-
   const hadInput = inputs.has(TOOL)
   const oldInput = inputs.get(TOOL)
   let submitted = 0
@@ -1657,7 +1475,6 @@ check(
     return realFetch(url, options)
   }
   try {
-    // Not final yet: Send must keep waiting, then give up at the deadline without submitting.
     toolbarState.present = new Set(['t-1'])
     let clock = 1000000
     const realNow = Date.now
@@ -1675,8 +1492,6 @@ check(
       'toolbar Send waits for the final chip and refuses to submit a half-settled round',
       JSON.stringify({ timedOut, submitted, sending: toolbarState.sending }),
     )
-
-    // The host has now confirmed the second draft and the chip is visible: Submit may run.
     items[1].shown = true
     toolbarState.present = new Set(['t-1', 't-2'])
     const sent = await handleToolbarAction({ action: 'send', session: TOOL, draftIds: ['t1', 't2'] })
@@ -1687,8 +1502,6 @@ check(
       'once every draft is final and visible, toolbar Send submits the message and settles the round',
       JSON.stringify({ sent, submitted, posted: posted.map((call) => call.url) }),
     )
-
-    // Closing is a control action: the outbox hands it straight to disarm, never as a draft.
     const disarmCalls = []
     SHARED_ROOT.disarm = async (tell) => { disarmCalls.push(tell); return true }
     const draftsBefore = posted.filter((call) => call.url.endsWith('/draft')).length
@@ -1702,8 +1515,6 @@ check(
       'a toolbar close from the outbox disarms picking instead of being posted as a draft',
       JSON.stringify({ disarmCalls, newDrafts: posted.filter((call) => call.url.endsWith('/draft')).length - draftsBefore }),
     )
-
-    // Clearing goes through the same whole-round cleanup the dock uses, tagged with this chat.
     const cleared = await handleToolbarAction({ action: 'clear', session: TOOL })
     check(
       cleared === true && posted.some((call) => call.url.endsWith('/clear') && call.body.session === TOOL),
@@ -1724,6 +1535,5 @@ check(
     ledger.openBatches = {}
   }
 }
-
 process.stdout.write(failures === 0 ? '\ninterface half: all checks passed\n' : `\ninterface half: ${failures} check(s) failed\n`)
 process.exitCode = failures === 0 ? 0 : 1

@@ -1,13 +1,4 @@
-/**
- * Annotation picker smoke test.
- *
- * The picker runs inside the page under development, so there is no DOM library here: this file
- * builds the smallest DOM that the script actually touches (elements with style, attributes,
- * children, listeners, one shadow root) and drives a full annotation: pick → comment → style
- * panel → save → send → Esc.
- */
 import { readFile } from 'node:fs/promises'
-
 let failures = 0
 function check(ok, label, detail) {
   if (ok) {
@@ -17,7 +8,6 @@ function check(ok, label, detail) {
   failures += 1
   process.stdout.write(`  FAIL ${label}${detail === undefined ? '' : ` - ${detail}`}\n`)
 }
-
 function makeStyle() {
   const store = {}
   const api = {
@@ -43,14 +33,12 @@ function makeStyle() {
     },
   })
 }
-
 function makeNode(tagName) {
   const node = {
     nodeType: 1,
     tagName: String(tagName || 'div').toUpperCase(),
     id: '',
     className: '',
-    // fake DOM 的 classList 是个数组；openMenu/overlayHidden 会调 add/remove，这里补最小实现。
     classList: Object.assign([], {
       add(name) { if (!this.includes(name)) this.push(name) },
       remove(name) { const index = this.indexOf(name); if (index !== -1) this.splice(index, 1) },
@@ -82,7 +70,6 @@ function makeNode(tagName) {
     },
     setAttribute(name, value) {
       if (name === 'style') {
-        // A real element turns the style attribute into its inline CSS: keep the fake in step.
         const store = node.style._store
         for (const key of Object.keys(store)) delete store[key]
         for (const part of String(value).split(';')) {
@@ -156,7 +143,6 @@ function makeNode(tagName) {
   })
   return node
 }
-/** A text node: only nodeValue/parentNode matter to the picker. */
 function makeText(value) {
   const node = {
     nodeType: 3,
@@ -169,7 +155,6 @@ function makeText(value) {
   Object.defineProperty(node, 'parentElement', { get: () => node.parentNode || null })
   return node
 }
-
 const html = makeNode('html')
 const body = makeNode('body')
 html.appendChild(body)
@@ -182,7 +167,6 @@ documentNode.createElementNS = (namespace, tag) => makeNode(tag)
 documentNode.querySelectorAll = () => []
 documentNode.querySelector = () => null
 documentNode.elementFromPoint = () => null
-// Text pins ask the browser which text node sits under the pointer; the test sets it per click.
 let caretHit = null
 documentNode.caretRangeFromPoint = () => (caretHit ? { startContainer: caretHit.node, startOffset: caretHit.offset } : null)
 const fakeRanges = []
@@ -205,8 +189,6 @@ documentNode.createTreeWalker = (root, whatToShow) => {
   let index = -1
   return { nextNode: () => textNodes[index += 1] || null }
 }
-// The picker keeps its declarations in a runtime <style>; the harness only needs a box
-// that remembers textContent so assertions can read the generated rule text.
 const ruleNodes = new Map()
 documentNode.head = makeNode('head')
 html.appendChild(documentNode.head)
@@ -232,12 +214,8 @@ documentNode.createElement = (tag) => {
   }
   return node
 }
-
-// Everything the panel writes now lands in the runtime stylesheet, so read that.
 const cssText = () => String((documentNode.getElementById('element-ref-rules') || {}).textContent || '')
-
 const windowListeners = {}
-// CSS Custom Highlight API: the picker paints word pins through it instead of <mark> nodes.
 const fakeHighlights = new Map()
 class FakeHighlight {
   constructor() { this.ranges = [] }
@@ -258,9 +236,7 @@ const fakeWindow = {
     if (index !== -1) list.splice(index, 1)
   },
 }
-// Text highlights live on the document's own window: the top document's is this one.
 documentNode.defaultView = fakeWindow
-
 const COMPUTED = {
   color: 'rgb(17, 24, 39)',
   'background-color': 'rgba(0, 0, 0, 0)',
@@ -277,11 +253,9 @@ const COMPUTED = {
   margin: '0px',
   display: 'block',
 }
-
 function dashOf(name) {
   return String(name).replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
 }
-
 function getComputedStyle() {
   return new Proxy(COMPUTED, {
     get(target, prop) {
@@ -291,26 +265,13 @@ function getComputedStyle() {
     },
   })
 }
-
 fakeWindow.getComputedStyle = getComputedStyle
-
 const posts = []
 const drafts = []
-/**
- * 假宿主的账本：和真宿主一样按「确认制」记数——草稿落库只是候选号（同批共用
- * orders[batch] + 1），向 /chip 确认 chip 已经在输入框里出现后才占号，并把同批其他
- * 还没露面的草稿顺延到下一个候选号。
- */
 const hostOrders = {}
 const hostDrafts = []
 const HOST_BATCH = 'rb-local'
-// 置真时草稿只落库、不自动确认，用来观察宿主回复之前的本地预排号。
 let holdHostConfirm = false
-
-/**
- * Plays the host renderer: drains the page outbox over executeJavaScript and posts for it.
- * That is how the real bundle talks to DSH when the site is on another origin.
- */
 function pump() {
   const api = fakeWindow.__DSH_ELEMENT_REF__
   if (!api || typeof api.drain !== 'function') return
@@ -318,8 +279,6 @@ function pump() {
   for (const entry of entries) {
     if (entry.kind === 'draft') {
       drafts.push(entry.body)
-      // 扮演右栏 + 宿主：草稿落库只是候选号；chip 已在输入框出现（在这里由 pump 代替真实输入框），
-      // 于是向宿主确认拿正式号，再把 order 指令发回页面——和真实链路一样，页面只在确认后推进。
       const body = entry.body && typeof entry.body === 'object' ? entry.body : {}
       if (body.remove) {
         const index = hostDrafts.findIndex((row) => row.draftId === body.draftId)
@@ -336,7 +295,6 @@ function pump() {
     } else if (entry.kind === 'collect') posts.push(entry.body)
   }
 }
-/** 假宿主确认一条草稿：领走下一个正式号，同批还没露面的草稿顺延到新的候选号。 */
 function confirmInHost(api, row) {
   row.order = (hostOrders[HOST_BATCH] || 0) + 1
   row.shown = true
@@ -400,17 +358,14 @@ async function fakeFetch(url, options = {}) {
   }
   return { ok: true, status: 200, json: async () => ({ ok: true }) }
 }
-
 const timers = []
 const intervals = []
-
 const flushTimers = () => {
   while (timers.length > 0) {
     const fn = timers.shift()
     try { fn() } catch (error) { console.log('TIMER-THROW', error && error.stack) }
   }
 }
-/** Let the fake host's replies land: debounced posts go out, then the promise callbacks run. */
 const settle = async () => {
   flushTimers()
   pump()
@@ -419,15 +374,12 @@ const settle = async () => {
   pump()
 }
 const source = await readFile(new URL('../lib/picker.js', import.meta.url), 'utf8')
-// The picker only installs when the injector put its one-shot marker in front of the source.
 fakeWindow.__DSH_ELEMENT_REF_GO__ = true
-
 const run = new Function(
   'window', 'document', 'fetch', 'getComputedStyle', 'setInterval', 'clearInterval', 'setTimeout', 'location', 'console',
   source,
 )
 const boot = () => {
-  // 每次 boot 都是假宿主的一轮新账：计数器从这次恢复出来的最高号起步（真实的宿主账本本来就是这样）。
   hostDrafts.length = 0
   holdHostConfirm = false
   const bootRows = fakeWindow.__DSH_ELEMENT_REF_BOOT__ && Array.isArray(fakeWindow.__DSH_ELEMENT_REF_BOOT__.rows)
@@ -442,19 +394,14 @@ const boot = () => {
     getComputedStyle,
     (fn) => { intervals.push(fn); return intervals.length },
     () => {},
-    // Debounced work (the 300ms draft flush) has to wait for flushTimers(): a real timer would
-    // race the assertions and post rows after the test already looked at them.
     (fn) => { timers.push(fn); return timers.length },
     { href: 'http://127.0.0.1:3210/' },
     { log() {} },
   )
 }
-
 boot()
-
 check(!!fakeWindow.__DSH_ELEMENT_REF__, 'picker installs its handle')
 check(typeof fakeWindow.__DSH_ELEMENT_REF__.destroy === 'function', 'handle exposes destroy')
-
 const host = html.children.find((child) => child.getAttribute('data-dsh-element-ref') !== null)
 check(!!host && !!host.shadowRoot, 'picker mounts a shadow host')
 const shadow = host.shadowRoot
@@ -486,28 +433,21 @@ const pageDblClick = (target, caret) => {
   }
   caretHit = null
 }
-
-// --- pick a first element -----------------------------------------------------------
 const root = makeNode('body')
 const paragraph = makeNode('p')
 paragraph.textContent = '软件工程本科在读。做过一个已经跑在本地的小工具。'
 paragraph._rect = { left: 300, top: 200, right: 700, bottom: 260, width: 400, height: 60, x: 300, y: 200 }
 root.appendChild(paragraph)
 pageClick(paragraph)
-
 const markers = () => byClass('mark')
 check(markers().length === 1, 'clicking an element pins it', String(markers().length))
 check(markers()[0] && markers()[0].textContent === '1', 'the pin carries its order')
 const bubble = () => byClass('pill')[0]
 check(bubble() && bubble().style.display === 'flex', 'the comment pill opens under the pin')
 check(byText('正在批注 · 1').length === 1, 'the floating bar appears and counts the first annotation')
-
-// --- a pin waits for the ✓: nothing reaches the composer before then ---------------------
 flushTimers()
 pump()
 check(drafts.length === 0, 'a fresh pin waits for the confirm', JSON.stringify(drafts.map((d) => d.draftId)))
-
-// --- an untouched pin follows the next click ----------------------------------------
 const heading = makeNode('h1')
 heading.textContent = 'Elia'
 heading._rect = { left: 300, top: 100, right: 520, bottom: 170, width: 220, height: 70, x: 300, y: 100 }
@@ -518,7 +458,6 @@ check(markers().length === 1, 'an untouched pin does not stack a second one', St
 check(pinTop() === 89, 'the untouched pin moves onto the new element', String(pinTop()))
 pageClick(paragraph)
 check(pinTop() === 189, 'and follows the click back', String(pinTop()))
-
 const commentInput = byClass('cinput')[0]
 check(!!commentInput, 'the pill has a comment field')
 commentInput.value = '这几行字再大一点'
@@ -544,11 +483,7 @@ check(
 )
 check(savedDraft && savedDraft.selector && savedDraft.tag === 'p', 'the draft carries the element', JSON.stringify(savedDraft && savedDraft.selector))
 check(savedDraft && savedDraft.hold === true, 'the draft asks a new host to hold its number until the chip is on screen', JSON.stringify(savedDraft && savedDraft.hold))
-
-// 新规则：点选只拿候选号。✓ 之后草稿发给宿主，chip 出现在输入框、宿主确认并下发正式号，下一个号才前进。
 await settle()
-
-// --- once confirmed, the next element gets its own pin -------------------------------
 pageClick(heading)
 check(markers().length === 2, 'a second pick adds a second pin', String(markers().length))
 check(markers()[1].textContent === '2', 'the second pin is numbered 2')
@@ -562,11 +497,7 @@ fire(commentInput, 'input', { target: commentInput })
 check(byClass('ok')[0].className.includes('ready'), 'the confirm stays available once this pin is written')
 fire(byClass('ok')[0], 'click')
 check(bubble().style.display === 'none', 'confirming the second pin clears the way')
-
-// --- style panel: open on the first pin, change a colour, save ----------------------
 pageClick(paragraph)
-// The page's own opacity can be fractional: the panel must show it and undo must go back to
-// it, not to a rounded integer (0.6 used to come back as 1).
 COMPUTED.opacity = '0.6'
 const tweak = byClass('iconBtn')[0]
 check(!!tweak, 'the pill has the adjust button')
@@ -579,9 +510,6 @@ check(panelComment.value === '这几行字再大一点', 'the panel comment mirr
 panelComment.value = '这几行字再大一点，顺便换个颜色'
 fire(panelComment, 'input', { target: panelComment })
 check(commentInput.value === '这几行字再大一点，顺便换个颜色', 'editing in the panel writes back to the pill', String(commentInput.value))
-// A textarea's scrollHeight never drops below its own current height, so the fit must reset
-// the height before it measures — otherwise pasting a shorter text over a longer one leaves
-// the box tall with a blank area underneath.
 Object.defineProperty(panelComment, 'scrollHeight', {
   get: () => Math.max(36, parseInt(panelComment.style.height || '0', 10) || 0, Math.ceil(panelComment.value.length / 20) * 20 + 16),
 })
@@ -594,8 +522,6 @@ panelComment.value = '短'
 fire(panelComment, 'input', { target: panelComment })
 check(parseInt(panelComment.style.height, 10) === 36, 'a shorter comment shrinks the box back', String(panelComment.style.height))
 check((parseInt(panel.style.maxHeight, 10) || 0) <= panelMaxBefore, 'the panel settles back once the comment is short again', String(panel.style.maxHeight))
-// The slider glyph beside the panel comment is the way back to the bubble: it folds the panel
-// and keeps what was typed.
 const foldButton = byClass('pcicon')[0]
 check(!!foldButton && foldButton.tagName === 'BUTTON', 'the slider glyph in the panel is a real button')
 panelComment.value = '保留这句话'
@@ -613,8 +539,6 @@ const labels = rows.map((row) => row.children[0].textContent)
 for (const label of ['文本', '文本颜色', '背景', 'Opacity', '字体', '字号', '字重', '边框圆角', '边框颜色', '边框宽度', '宽度', '高度']) {
   check(labels.includes(label), `panel row: ${label}`)
 }
-
-// 字体一栏可以直接打字（自由写 font-family），箭头只给常用字体；不写「当前（…）」。
 const fontRow = rows.find((row) => row.children[0].textContent === '字体')
 const fontCtl = fontRow.children[1]
 const fontInput = fontCtl.children[0]
@@ -638,20 +562,16 @@ if (fontItems.length) fire(fontItems[2], 'click', { preventDefault() {}, stopPro
 check(cssText().indexOf('font-family') !== -1 && fontInput.value.indexOf('PingFang') !== -1, 'picking from the list writes the font too', `${cssText()} / ${fontInput.value}`)
 fire(fontCtl.children[fontCtl.children.length - 1], 'click')
 check(cssText().indexOf('font-family') === -1 && fontInput.value === 'system-ui', 'undo after the list also returns to the page font', `${cssText()} / ${fontInput.value}`)
-
 const colorRow = rows.find((row) => row.children[0].textContent === '文本颜色')
 const colorInput = colorRow.children[1].children[0].children[1]
 colorInput.value = '#ff0000'
 fire(colorInput, 'input', { target: colorInput })
 check(cssText().indexOf('color:#ff0000') !== -1, 'a panel edit previews on the page', cssText())
-
 const radiusRow = rows.find((row) => row.children[0].textContent === '边框圆角')
 const radiusInput = radiusRow.children[1].children[0].children[0]
 radiusInput.value = '12'
 fire(radiusInput, 'input', { target: radiusInput })
 check(cssText().indexOf('border-radius:12px') !== -1, 'length edits get px', cssText())
-// Undo: the row only grows a revert button after it changes, and pressing it puts the page's
-// own value back instead of leaving a zero behind.
 const radiusCtl = radiusRow.children[1]
 const undoBtn = radiusCtl.children[radiusCtl.children.length - 1]
 check(String(undoBtn.className) === 'undoBtn', 'each field ends with an undo button')
@@ -660,8 +580,6 @@ fire(undoBtn, 'click')
 check(paragraph.style._store['border-radius'] === undefined, 'undo puts the page value back', String(paragraph.style._store['border-radius']))
 check(radiusInput.value === '0', 'undo restores the number too', radiusInput.value)
 check(undoBtn.style.display === 'none', 'undo hides again after reverting', String(undoBtn.style.display))
-// Opacity and colour used to keep their reset button hanging after a revert (the opacity
-// closure threw on an `opts` it never received). The row must go clean, not just the page.
 const opacityRow = rows.find((row) => row.children[0].textContent === 'Opacity')
 const opacityCtl = opacityRow.children[1]
 const opacityInput = opacityCtl.children[0]
@@ -681,10 +599,8 @@ check(String(colorUndo.className) === 'undoBtn' && colorUndo.style.display === '
 fire(colorUndo, 'click')
 check(cssText().indexOf('color:#ff0000') === -1, 'undoing a colour puts the page value back', cssText())
 check(colorUndo.style.display === 'none', 'the colour undo hides again', String(colorUndo.style.display))
-// Keep the colour adjustment around: a later check reads it back from the report.
 colorInput.value = '#ff0000'
 fire(colorInput, 'input', { target: colorInput })
-// 内边距 / 外边距：四个框各带一个撤销，只在该边被改过时出现。
 const padGroup = nodes().filter((node) => String(node.className || '').indexOf('sidesGroup') === 0)[0]
 check(!!padGroup, 'the panel carries the padding group')
 const padBody = padGroup.children[1]
@@ -702,7 +618,6 @@ check(padUndo.style.display === 'flex', 'a changed side shows its undo', String(
 fire(padUndo, 'click')
 check(cssText().indexOf('padding:') === -1, 'undoing a side clears the shorthand', cssText())
 check(padUndo.style.display === 'none', 'the side undo hides again', String(padUndo.style.display))
-
 const steppers = byClass('stepCtl')
 check(steppers.length >= 8, 'every number field carries its own arrows', String(steppers.length))
 const stepUp = byClass('stepBtn')[0]
@@ -720,7 +635,6 @@ check(source.indexOf("'.stepBtn:hover{color:var(--dsh-accent)") !== -1, 'the arr
 check(source.indexOf('-webkit-inner-spin-button') !== -1, 'the native spinner stays off')
 check(source.indexOf('function restorePreview') !== -1, 'folding the panel rolls the preview back')
 check(source.indexOf('restorePreview(badge)') !== -1, 'the badge folds with a rollback')
-
 const psave = byClass('psave')[0]
 check(psave && psave.disabled === false, 'the panel ✓ is clickable once the annotation has content')
 fire(psave, 'click')
@@ -731,8 +645,6 @@ check(markers().every((pin) => String(pin.className).indexOf('saved') === -1), '
 check(String(markers()[0].tagName).toLowerCase() === 'div', 'pins are display-only, not buttons', String(markers()[0].tagName))
 fire(markers()[0], 'click')
 check(bubble().style.display === 'none', 'clicking a pin does nothing')
-
-// --- every annotation is reported to the sidebar, newest state per pin ---------------
 flushTimers()
 pump()
 const latestDrafts = new Map()
@@ -749,8 +661,6 @@ check(firstReport && firstReport.adjustments && firstReport.adjustments['文本�
 check(firstReport && firstReport.selector && firstReport.tag === 'p', 'the report describes the element', JSON.stringify({ selector: firstReport && firstReport.selector }))
 check(reported[1] && reported[1].tag === 'h1', 'the second report keeps its place', JSON.stringify({ tag: reported[1] && reported[1].tag }))
 check(markers().length === 2, 'the pins stay put: the composer is the only way to send', String(markers().length))
-
-// --- the composer panel's × rolls the whole round back -------------------------------
 const scrap = makeNode('h2')
 scrap.textContent = '要被撤掉的一处'
 scrap.setAttribute('style', 'color: blue;')
@@ -761,14 +671,11 @@ const scrapComment = byClass('cinput')[0]
 scrapComment.value = '这处不要了'
 fire(scrapComment, 'input', { target: scrapComment })
 check(markers().length === 3, 'the scrap pin joins the two already on the page', String(markers().length))
-
 const handled = fakeWindow.__DSH_ELEMENT_REF__.applyCommands(JSON.stringify([{ id: 99, type: 'cancel' }]))
 check(handled === 1, 'the page accepts a cancel command', String(handled))
 check(markers().length === 0, 'cancel removes the pins', String(markers().length))
 check(String(scrap.getAttribute('style') || '').indexOf('blue') !== -1, 'cancel puts the previewed style back', String(scrap.getAttribute('style')))
 check(fakeWindow.__DSH_ELEMENT_REF__.state().marks === 0, 'cancel leaves nothing behind in the picker', JSON.stringify(fakeWindow.__DSH_ELEMENT_REF__.state()))
-
-// --- second click on an untouched pin means "never mind" ----------------------------
 const dummy = makeNode('div')
 dummy.textContent = '临时元素'
 dummy._rect = { left: 300, top: 400, right: 600, bottom: 440, width: 300, height: 40, x: 300, y: 400 }
@@ -784,8 +691,6 @@ fire(markers()[0], 'click')
 check(markers().length === 1, 'clicking a pin does not add or drop anything', String(markers().length))
 pump()
 check(drafts.some((entry) => entry.remove === true), 'the cancelled pin is withdrawn from the host')
-
-// --- the panel foot is 取消 / 保存, with no way to delete the element -----------------
 const second = makeNode('div')
 second.textContent = '第二处'
 second._rect = { left: 320, top: 520, right: 620, bottom: 560, width: 300, height: 40, x: 320, y: 520 }
@@ -794,12 +699,9 @@ pageClick(second)
 check(markers().length === 1, 'the second element gets its own pin', String(markers().length))
 fire(byClass('iconBtn')[0], 'click')
 check(byClass('trash').length === 0, 'the panel has no remove button')
-// --- the card follows the reference layout: comment, draggable element row, fields, foot ---
 const cardNode = byClass('panel')[0]
-// The card's own scrollbar hangs off the card too; it is not one of the four stacked sections.
 const cardOrder = cardNode.children.filter((child) => child.className.indexOf('xbar') === -1).map((child) => child.className)
 check(cardOrder.join('|') === 'pcsection|phead|pscroll|pfoot', 'the card is comment, element row, fields, foot', JSON.stringify(cardOrder))
-// --- the scrollbars are real thumbs, not a skin on the browser's scrollbar -------------------
 check(source.indexOf('.pscroll::-webkit-scrollbar-button') === -1 && source.indexOf('.pcomment::-webkit-scrollbar-button') === -1
   && source.indexOf('.cinput::-webkit-scrollbar-button') === -1 && source.indexOf('.xbtn') === -1,
   'the comment boxes and the fields bring no arrow buttons')
@@ -835,7 +737,6 @@ check(thumb.style.transform === 'translate3d(0,143px,0)', 'the thumb rests at th
 fieldsScroll.scrollHeight = 100
 fire(fieldsScroll, 'scroll')
 check(fieldsBar.className === 'xbar', 'the scrollbar hides again once everything fits', fieldsBar.className)
-// --- 滚轮先交给浏览器（原生滚动最丝滑），只有滚动被外层吃掉时才自己接管 ------------------
 const wheelPanel = byClass('panel')[0]
 fieldsScroll.scrollHeight = 460
 fieldsScroll.clientHeight = 100
@@ -865,7 +766,6 @@ fieldsScroll.scrollHeight = 0
 fieldsScroll.scrollTop = 0
 check(source.includes('wheelWatch.scrolls') && source.includes('wheelWatch.manual'), 'a scroll event from the browser keeps the picker from taking the wheel over')
 check(source.indexOf('if (inScrollBar(event.target)) return') !== -1, 'pressing the scrollbar does not start dragging the panel')
-// The slider glyph sits left of the text, so the comment box is the section's second child.
 check(byClass('pcomment')[0] === cardNode.children[0].children[1], 'the comment box sits on top of the card')
 check(byClass('pcicon').length === 1 && byClass('pcicon')[0] === cardNode.children[0].children[0], 'the comment box carries the slider glyph on its left')
 check(byClass('pgrip').length === 1, 'the element row carries its drag grip')
@@ -880,16 +780,11 @@ const cancelColor = cancelRows.filter((row) => row.children[0].textContent === '
 cancelColor.value = '#00ff00'
 fire(cancelColor, 'input', { target: cancelColor })
 check(byClass('psave')[0].disabled === false, 'save stays armed after a style change')
-
-// Editing the text value is also a change: the save button has to come back without the
-// picker having to be re-armed.
 const textRows = nodes().filter((node) => String(node.className || '').indexOf('row') === 0)
 const textInput = textRows.filter((row) => row.children[0].textContent === '文本').pop().children[1].children[0]
 textInput.value = 'Elia 2'
 fire(textInput, 'input', { target: textInput })
 check(byClass('psave')[0].disabled === false, 'editing the text value also arms save')
-// Clearing the copy is an edit of its own: the row keeps its key (with an empty value) so the
-// annotation can still be published instead of dissolving into "nothing changed".
 textInput.value = ''
 fire(textInput, 'input', { target: textInput })
 check(byClass('psave')[0].disabled === false, 'clearing the text keeps save armed')
@@ -908,8 +803,6 @@ check(markers().length === 0, 'cancel drops the whole draft, leaving no empty pi
 check(bubble().style.display === 'none' && byClass('panel')[0].style.display === 'none', 'cancel closes both the pill and the panel')
 pump()
 check(drafts.filter((entry) => entry.remove === true).length >= 2, 'the discarded draft is withdrawn from the host')
-
-// --- 整页批注：点空白处说的是「这一页」，不是 body 这个标签 -----------------------
 pageClick(body, { x: 180, y: 240 })
 check(markers().length === 1, 'clicking the page background pins the document itself', String(markers().length))
 check(markers()[0].style.left === '169px' && markers()[0].style.top === '229px', 'a page pin sits where the click landed', markers()[0].style.left + ',' + markers()[0].style.top)
@@ -924,8 +817,6 @@ check(Boolean(pageDraft), 'a page note reaches the host as a page row', JSON.str
 check(Boolean(pageDraft) && pageDraft.tag === 'page' && pageDraft.selector === '', 'a page row carries no element box', JSON.stringify(pageDraft && pageDraft.selector))
 check(Boolean(pageDraft) && pageDraft.pageTitle === 'Elia — 个人作品集', 'a page row still names the page', JSON.stringify(pageDraft && pageDraft.pageTitle))
 check(Boolean(pageDraft) && pageDraft.viewport && pageDraft.viewport.width > 0, 'a page row carries the viewport')
-
-// --- 元素行仍然带完整的描述符（HTML 快照 / 样式 / 位置）-----------------------------
 pageClick(paragraph)
 const elementComment = byClass('cinput')[0]
 elementComment.value = '这一段的字号再大一点'
@@ -937,8 +828,6 @@ const elementDraft = drafts.filter((entry) => entry.scope !== 'page' && entry.ta
 check(Boolean(elementDraft) && String(elementDraft.outerHTML).indexOf('<p>') === 0, 'an element row carries its HTML snapshot', JSON.stringify(elementDraft && elementDraft.outerHTML))
 check(Boolean(elementDraft) && Object.prototype.hasOwnProperty.call(elementDraft, 'styles'), 'an element row carries its computed styles')
 check(Boolean(elementDraft) && elementDraft.rect && typeof elementDraft.rect.width === 'number', 'an element row carries where it sits')
-
-// --- Cmd/Ctrl+click sends the annotation on the spot -------------------------------
 pageClick(paragraph, { metaKey: true })
 flushTimers()
 pump()
@@ -947,8 +836,6 @@ check(Boolean(instant), 'cmd+click posts a row that asks to be sent', JSON.strin
 check(Boolean(instant) && instant.tag === 'p', 'the instant row still describes the element', JSON.stringify(instant && instant.tag))
 check(bubble().style.display === 'none', 'cmd+click leaves the pill closed', bubble().style.display)
 check(markers().length === 2, 'cmd+click reuses the pin instead of stacking one more', String(markers().length))
-
-// --- Shift+拖拽框选区域（Codex 的 area annotation）-----------------------------------
 const pageDrag = (from, to) => {
   const base = { shiftKey: true, composedPath: () => [], preventDefault() {}, stopPropagation() {} }
   for (const handler of windowListeners.pointerdown || []) handler({ ...base, target: body, clientX: from.x, clientY: from.y })
@@ -959,14 +846,11 @@ pageDrag({ x: 100, y: 120 }, { x: 320, y: 260 })
 check(markers().length === 3, 'a shift drag pins the region as one annotation', String(markers().length))
 const band = byClass('band')[0]
 check(Boolean(band) && band.style.display === 'none', 'the rubber band is gone once the drag is over', band && band.style.display)
-// The click that closes a drag must not pin the page underneath it a second time.
 pageClick(body, { x: 320, y: 260 })
 check(markers().length === 3, 'the click that ends a drag does not pin twice', String(markers().length))
-// 框出来先开气泡：点 ✓ 之前，composer 里不该有这一行。
 flushTimers()
 pump()
 check(drafts.filter((entry) => entry.scope === 'region' && !entry.remove).length === 0, 'a fresh region waits for the confirm', JSON.stringify(drafts.map((entry) => entry.scope)))
-// 评论气泡在框的下方（框底 260 + 间距 10 = 270），内容变多时继续向下长，不往上顶。
 check(bubble().style.display === 'flex' && bubble().style.top === '270px' && bubble().style.left === '100px', 'the comment pill sits below the region box', bubble().style.top + ',' + bubble().style.left)
 const regionBoxes = byClass('regionBox')
 check(regionBoxes.length === 1 && regionBoxes[0].style.display === 'block', 'a region keeps a visible box after the drag', JSON.stringify(regionBoxes.map((node) => node.style.display)))
@@ -982,17 +866,12 @@ check(Boolean(regionDraft), 'a region note reaches the host as a region row', JS
 check(Boolean(regionDraft) && regionDraft.tag === 'region' && regionDraft.selector === '', 'a region row carries no element box', JSON.stringify(regionDraft && regionDraft.selector))
 check(Boolean(regionDraft) && regionDraft.rect && regionDraft.rect.width === 220 && regionDraft.rect.height === 140, 'a region row carries the box that was dragged', JSON.stringify(regionDraft && regionDraft.rect))
 check(Boolean(regionDraft) && typeof regionDraft.text === 'string', 'a region row carries the words inside the box')
-
-// --- 站点自定义选取目标（data-dsh-annotation-container / data-dsh-annotatable）-----------
 const api = fakeWindow.__DSH_ELEMENT_REF__
-
-// --- 整页截图：悬停框/标签不进图，旧调用仍给每个元素 pin 留一圈虚线框 -----------------------
 const shotStyle = shadow.children.find((node) => String(node.tagName).toLowerCase() === 'style')
 const shotCss = String(shotStyle && shotStyle.textContent)
 check(shotCss.includes(':host(.shot-marks) .outline'), 'the shot hides the hover outline from the picture')
 check(shotCss.includes(':host(.shot-marks) .tag'), 'the shot hides the hover tag from the picture')
 check(shotCss.includes('.shotFrame'), 'a dashed shot frame is part of the overlay style')
-// fake DOM 的 classList 只是个数组；overlayHidden 用 classList.add/remove，这里补个最小实现。
 host.classList.add = (name) => {
   const parts = String(host.className || '').split(/\s+/).filter(Boolean)
   if (!parts.includes(name)) parts.push(name)
@@ -1001,7 +880,6 @@ host.classList.add = (name) => {
 host.classList.remove = (name) => {
   host.className = String(host.className || '').split(/\s+/).filter((part) => part && part !== name).join(' ')
 }
-// overlayHidden 用两帧等合成器画完；测试里把 rAF 收进 timers 队列，手动冲两次。
 globalThis.requestAnimationFrame = (fn) => { timers.push(fn); return timers.length }
 const shotPending = api.overlayHidden(true, true)
 check(host.className.split(/\s+/).includes('shot-marks'), 'taking a shot puts the overlay in shot-marks mode', host.className)
@@ -1018,7 +896,6 @@ check((await api.overlayHidden(false)) === true, 'restoring the page acknowledge
 check(byClass('shotFrame').length === 0, 'restoring the page drops the shot frames', String(byClass('shotFrame').length))
 check(!host.className.split(/\s+/).includes('shot-marks'), 'the shot-marks mode is gone with the frames', host.className)
 delete globalThis.requestAnimationFrame
-
 const card = makeNode('article')
 card.setAttribute('data-dsh-annotation-container', '')
 const chart = makeNode('svg')
@@ -1035,7 +912,6 @@ check(api.resolveTarget(chart, false).el === chart, 'a click on the object itsel
 check(api.resolveTarget(caption, false).el === caption && api.resolveTarget(caption, false).name === '', 'a sibling without the attribute is still a plain element')
 check(api.resolveTarget(lonely, false).el === lonely, 'an annotatable outside any container changes nothing')
 check(api.resolveTarget(path, true).el === card, 'Shift on a named object steps up to its parent')
-// Codex's attribute names mean the same thing.
 const codexCard = makeNode('section')
 codexCard.setAttribute('oai-annotation-container', '')
 const codexChart = makeNode('canvas')
@@ -1044,7 +920,6 @@ codexCard.appendChild(codexChart)
 const codexInner = makeNode('div')
 codexChart.appendChild(codexInner)
 check(api.resolveTarget(codexInner, false).el === codexChart && api.resolveTarget(codexInner, false).name === 'Chart', 'the oai-* attribute names are understood too')
-
 const before = markers().length
 pageClick(path)
 check(markers().length === before + 1, 'clicking inside the chart pins one object, not the path', String(markers().length))
@@ -1057,8 +932,6 @@ pump()
 const namedDraft = drafts.filter((entry) => entry.scope === 'element').pop()
 check(Boolean(namedDraft) && namedDraft.name === '销量图' && namedDraft.tag === 'svg', 'the row carries the object name and the object tag', JSON.stringify(namedDraft && { name: namedDraft.name, tag: namedDraft.tag }))
 check(Boolean(namedDraft) && namedDraft.outerHTML.indexOf('<svg') === 0, 'the snapshot is the object, not the path clicked', namedDraft && namedDraft.outerHTML)
-
-// --- 同源 iframe：里面的元素也能选，标号画在顶层坐标上 --------------------------------
 const frameEvent = (target, extra = {}) => ({
   target, clientX: 40, clientY: 40, detail: 1, shiftKey: false, metaKey: false, ctrlKey: false,
   composedPath: () => [], preventDefault() {}, stopPropagation() {}, ...extra,
@@ -1111,8 +984,6 @@ let frameDocForCleanup = null
   button._rect = { left: 20, top: 30, right: 120, bottom: 70, width: 100, height: 40, x: 20, y: 30 }
   frameBody.appendChild(button)
   frameDocForCleanup = frameDoc
-
-  // The frame loaded after the picker armed: its load event is where the listeners go in.
   const queryAll = documentNode.querySelectorAll
   documentNode.querySelectorAll = (selector) => (selector === 'iframe' ? [iframe, cross] : [])
   const loads = windowListeners.load || []
@@ -1123,28 +994,18 @@ let frameDocForCleanup = null
   documentNode.querySelectorAll = queryAll
   check(frameDoc.listeners.click && frameDoc.listeners.click.length === 1, 'the click listener is bound inside the same-origin frame', JSON.stringify(Object.keys(frameDoc.listeners)))
   check(frameDoc.listeners.keydown && frameDoc.listeners.keydown.length === 1, 'Escape works from inside the frame too')
-  // Binding again (every 4th layout tick) must not double the listeners.
   for (const handler of windowListeners.load || []) handler()
   check(frameDoc.listeners.click.length === 1, 'binding the frame again does not double its listeners', String(frameDoc.listeners.click.length))
-
-  // The picker is still the one armed at the top: nothing tore it down between blocks.
   check(Boolean(fakeWindow.__DSH_ELEMENT_REF__) && api.state().installed, 'the picker is still armed for the frame checks')
-
-  // A cross-origin frame is hovered as the frame element itself (nothing inside is reachable).
   documentNode.elementFromPoint = () => cross
   for (const handler of windowListeners.mousemove || []) handler(frameEvent(cross, { clientX: 10, clientY: 10 }))
   check(byClass('tag')[0].textContent === 'iframe', 'a cross-origin frame is hovered as the frame element', byClass('tag')[0].textContent)
   documentNode.elementFromPoint = () => null
-
-  // Hover inside the frame paints the outline where the frame shows the element (100+2+20, 50+2+30).
   frameDoc.elementFromPoint = () => button
   for (const handler of frameDoc.listeners.mousemove || []) handler(frameEvent(button))
   const outlineEl = byClass('outline')[0]
   check(outlineEl.style.display === 'block' && outlineEl.style.left === '120px' && outlineEl.style.top === '80px', 'the hover outline is drawn at the element\'s top-page position', `${outlineEl.style.display} ${outlineEl.style.left} ${outlineEl.style.top}`)
   check(byClass('tag')[0].textContent === 'button.cta', 'the hover label names the element inside the frame', byClass('tag')[0].textContent)
-
-  // A click inside the frame pins that element; the row says which frame the selector lives in.
-  // (An untouched placeholder pin is re-targeted rather than duplicated: existing behaviour.)
   const marksBeforeFrame = api.state().marks
   for (const handler of frameDoc.listeners.click || []) handler(frameEvent(button))
   check(Math.abs(api.state().marks - marksBeforeFrame) <= 1, 'a click inside a same-origin frame pins the element', `${api.state().marks} vs ${marksBeforeFrame}`)
@@ -1161,8 +1022,6 @@ let frameDocForCleanup = null
   check(Boolean(frameDraft) && frameDraft.rect.x === 122 && frameDraft.rect.y === 82, 'the rect is in top-page coordinates', JSON.stringify(frameDraft && frameDraft.rect))
   check(Boolean(frameDraft) && frameDraft.page === 'http://127.0.0.1:3210/', 'the page is still the top page')
   check(drafts.filter((entry) => entry.scope === 'page').every((entry) => entry.frame === null), 'page rows say frame: null')
-
-  // Blank space inside the frame means the frame element, never "the whole page".
   const pageRowsBefore = drafts.filter((entry) => entry.scope === 'page').length
   const marksAfterButton = api.state().marks
   for (const handler of frameDoc.listeners.click || []) handler(frameEvent(frameBody, { clientX: 600, clientY: 500 }))
@@ -1171,25 +1030,18 @@ let frameDocForCleanup = null
   for (const handler of windowListeners.keydown || []) handler({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
   check(drafts.filter((entry) => entry.scope === 'page').length === pageRowsBefore, 'the blank click inside the frame is not a page pin')
 }
-
 check(Boolean(fakeWindow.__DSH_ELEMENT_REF__) && api.state().installed, 'the frame block leaves the picker armed for the Escape checks')
 for (const handler of windowListeners.keydown || []) {
   handler({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
 }
-
-// --- the chip's × deletes one pin (source contract) ----------------------------------
 check(source.includes("command.type === 'delete'"), 'the page understands a delete command')
 check(source.includes('refs: marks.map'), 'the picker reports which row each pin belongs to')
-
-// --- opening the colour popover is read-only (source contract) -----------------------
 check(source.includes('paint(false)'), 'opening the colour popover paints without committing')
 check(source.includes('if (commit !== false) onPick(picked)'), 'only a real pick rewrites the colour field')
 check(!source.includes('onPick(item.value)'), 'menu rows do not share one captured value')
 check(source.includes('seedOf(mark, prop, computedValue)'), 'undo goes back to the page value seen on first open')
 check(source.includes('mark.seed = null'), 're-targeting an element forgets the old page values')
 check(source.includes('})(item.value)'), 'menu rows close over their own value')
-
-// --- Escape leaves the page as it was -----------------------------------------------
 const keyEscape = { key: 'Escape' }
 for (const handler of windowListeners.keydown || []) {
   handler({ ...keyEscape, preventDefault() {}, stopPropagation() {} })
@@ -1198,10 +1050,6 @@ check(host.parentNode === null && !html.children.includes(host), 'Escape removes
 check(!fakeWindow.__DSH_ELEMENT_REF__, 'Escape clears the handle')
 check(paragraph.style._store.color === undefined, 'unsent previews are rolled back', String(paragraph.style._store.color))
 check(frameDocForCleanup && Object.keys(frameDocForCleanup.listeners).every((type) => frameDocForCleanup.listeners[type].length === 0), 'leaving the page uninds every listener it bound inside frames')
-
-// --- a picker that loses its bridge leaves its drafts for the next one ----------------
-// The sidebar can go away (module reload, pane rebuild, DSH restart) while a round is still in
-// the page. The queue used to live only in the document: whatever it held died with the picker.
 const storage = new Map()
 fakeWindow.sessionStorage = {
   getItem: (key) => (storage.has(key) ? storage.get(key) : null),
@@ -1212,13 +1060,9 @@ const STASH = 'dsh-element-ref:outbox:v1'
 const stashed = () => {
   try { return JSON.parse(storage.get(STASH) || '[]') } catch { return [] }
 }
-
 fakeWindow.__DSH_ELEMENT_REF_GO__ = true
 boot()
-// The bridge calls useHost(true) on every tick; without it the page posts on its own and never
-// touches the stash (that path is for a plain script-tag page).
 fakeWindow.__DSH_ELEMENT_REF__.useHost(true)
-// A fresh instance owns a fresh shadow host: the helpers above still point at the old one.
 const host2 = html.children.find((child) => child.getAttribute('data-dsh-element-ref') !== null)
 const byClass2 = (name) => walk(host2 && host2.shadowRoot)
   .filter((node) => String(node.className || '').split(/\s+/).includes(name))
@@ -1235,26 +1079,18 @@ fire(byClass2('ok')[0], 'click')
 flushTimers()
 const queued = stashed().filter((entry) => entry.kind === 'draft' && entry.body && entry.body.draftId)
 check(queued.length >= 1, 'a queued draft is stashed for the next page instance', JSON.stringify(stashed()).slice(0, 140))
-
 const stashedId = queued.length ? queued[queued.length - 1].body.draftId : ''
 fakeWindow.__DSH_ELEMENT_REF__.destroy({ keepDrafts: true })
 const survived = stashed().filter((entry) => entry.kind === 'draft' && entry.body && entry.body.draftId === stashedId)
 check(survived.length >= 1 && !survived.some((entry) => entry.body.remove === true), 'a shutdown nobody asked for keeps the draft', JSON.stringify(survived).slice(0, 140))
-
 fakeWindow.__DSH_ELEMENT_REF_GO__ = true
 boot()
 const restored = JSON.parse(fakeWindow.__DSH_ELEMENT_REF__.drain() || '[]')
 check(restored.some((entry) => entry.kind === 'draft' && entry.body && entry.body.draftId === stashedId), 'the next instance hands the stashed draft over')
 check(stashed().length === 0, 'draining clears the stash', String(stashed().length))
-
-// --- a heartbeat without a drain must not silence the queue ------------------------------
-// The sidebar's keep-alive calls useHost(true) even when its bridge is dead, so the orphan guard
-// never fires and the queue just sits there: pins on the page, nothing in the composer. The drain
-// watchdog makes the page post that queue itself.
 const realNow = Date.now
 try {
   const before = drafts.length
-  // Make the last drain look old without waiting: the watchdog compares Date.now() against it.
   Date.now = () => realNow() + 10000
   fakeWindow.__DSH_ELEMENT_REF__.useHost(true)
   const host3 = html.children.find((child) => child.getAttribute('data-dsh-element-ref') !== null)
@@ -1277,15 +1113,10 @@ try {
 } finally {
   Date.now = realNow
 }
-
 const nowByClass = (name) => {
   const hostNow = html.children.find((child) => child.getAttribute('data-dsh-element-ref') !== null)
   return walk(hostNow && hostNow.shadowRoot).filter((node) => String(node.className || '').split(/\s+/).includes(name))
 }
-
-// --- Shift+click frames the element as a region (Codex's gesture) -------------------------
-// Shift+drag still draws a free box. A Shift+click used to merely pick the parent element, and
-// an unconfirmed, uncommented pick never reached the composer: the exact "框选完没有 chip".
 const beforeRegion = drafts.length
 const root4 = makeNode('body')
 const block4 = makeNode('div')
@@ -1297,31 +1128,22 @@ flushTimers()
 pump()
 check(drafts.slice(beforeRegion).filter((body) => body && body.scope === 'region').length === 0, 'Shift+click opens the bubble before anything is published', JSON.stringify(drafts.slice(beforeRegion).map((d) => d && d.scope)))
 check(nowByClass('iconBtn')[0] && nowByClass('iconBtn')[0].style.display === 'none', 'a region bubble hides the adjust button')
-fire(nowByClass('ok')[0], 'click')   // 空备注也能确认
+fire(nowByClass('ok')[0], 'click')
 flushTimers()
 pump()
 const regionDrafts = drafts.slice(beforeRegion).filter((body) => body && body.scope === 'region')
 check(regionDrafts.length >= 1, 'confirming with no comment publishes the Shift+click region', JSON.stringify(drafts.slice(beforeRegion).map((d) => d && d.scope)))
 check(regionDrafts.length > 0 && regionDrafts[0].tag === 'region', 'the Shift+click draft is a region, not a bare element', JSON.stringify(regionDrafts[0] && regionDrafts[0].tag))
-
-// --- panel: Codex layout, system theme, ✓ always clickable ------------------------------------
 check(source.indexOf('savePanelButton.disabled = false') !== -1, 'an untouched panel keeps its ✓ clickable')
 check(source.indexOf('.phead{cursor:grab}') !== -1 && source.indexOf('panelGrip') !== -1, 'the whole element row drags the panel, grip included')
 check(source.indexOf('prefers-color-scheme: dark') !== -1, 'the panel follows the system dark theme')
 check(source.indexOf('panel.appendChild(panelCommentWrap)') !== -1, 'the comment box sits above the element row')
-
-// The screenshot must crop the drawn box, never the element behind it (that would be the page).
 const shotRect = fakeWindow.__DSH_ELEMENT_REF__.rectOf('draft-' + (regionDrafts[0] && regionDrafts[0].draftId), '')
 check(
   Boolean(shotRect) && shotRect.x === 100 && shotRect.y === 120 && shotRect.width === 320 && shotRect.height === 140,
   'a region screenshot crops the drawn box',
   JSON.stringify(shotRect),
 )
-
-// --- a region over a container element must not kill the draft ----------------------------
-// originalCopy() returns null for elements that have children; regionText() called .replace()
-// straight on it, so flushDrafts() threw "Cannot read properties of null (reading 'replace')"
-// and no region draft ever left the page. This is the real "Shift 框选完没有 chip".
 const container = makeNode('div')
 const inner = makeNode('span')
 container.appendChild(inner)
@@ -1347,7 +1169,6 @@ const containerDraft = drafts.slice(beforeContainer).filter((body) => body && bo
 check(Boolean(containerDraft), 'a region over a container element still publishes its draft', JSON.stringify(drafts.slice(beforeContainer).map((d) => d && d.scope)))
 check(Boolean(containerDraft) && String(containerDraft.text).indexOf('容器里的文字') !== -1, 'the region text falls back to the container text', JSON.stringify(containerDraft && containerDraft.text))
 check(Boolean(containerDraft) && String(containerDraft.text).indexOf('display') === -1, 'the region summary leaves <style> CSS out', JSON.stringify(containerDraft && containerDraft.text))
-
 check(source.indexOf('@keyframes dshIn') !== -1 && source.indexOf('@keyframes dshOut') !== -1, 'the pill and the card animate in and out')
 check(source.indexOf('prefers-reduced-motion') !== -1, 'reduced motion turns the entrance off')
 check(source.indexOf('@keyframes dshRise') !== -1, 'the card blocks rise in one after another')
@@ -1359,10 +1180,6 @@ check(source.indexOf('function removeWithMotion') !== -1, 'popovers fade away in
 check(source.indexOf('.cp.out,.menu.out,.toast.out') !== -1, 'the fade-out shares the card exit curve')
 check(source.indexOf('showSurface(bubble)') !== -1 && source.indexOf('hideSurface(panel)') !== -1, 'both surfaces go through the motion helpers')
 check(source.indexOf('SURFACE_MS = 150') !== -1, 'the exit waits for the 150ms animation before hiding')
-
-// --- a confirmed pin with no ask stays put, and the next pick is the next pin ------------
-// "This spot" is a legitimate annotation: ✓ publishes it even with an empty comment. Only the
-// unconfirmed placeholder may follow the next click; a confirmed pin must not be retargeted.
 const blankPinsBefore = nowByClass('mark').length
 const rootBlank = makeNode('body')
 const firstBlank = makeNode('div')
@@ -1403,8 +1220,6 @@ check(
 fire(nowByClass('ok')[0], 'click')
 flushTimers()
 pump()
-// Reopening a confirmed empty pin (bubble open, nothing typed) and clicking elsewhere must
-// start the next pin instead of rewriting the confirmed one.
 pageClick(firstBlank)
 check(nowByClass('mark').length === blankPinsBefore + 2, 'reopening a confirmed pin adds nothing', String(nowByClass('mark').length))
 pageClick(thirdBlank)
@@ -1415,10 +1230,6 @@ check(
 )
 check(blankPinTop(blankPinsBefore) === 489, 'the reopened pin keeps its element', String(blankPinTop(blankPinsBefore)))
 check(blankPinTop(blankPinsBefore + 2) === 689, 'the following pick is a new pin', String(blankPinTop(blankPinsBefore + 2)))
-
-// --- the panel's own ✓ publishes a bare pick, with no comment and no restyle -----------------
-// "Look at this element" is a legitimate message: the chip still names what was picked, so the
-// panel ✓ must not be gated on the user editing something first.
 const beforePanelConfirm = drafts.length
 const rootPanelConfirm = makeNode('body')
 const panelConfirmTarget = makeNode('strong')
@@ -1427,7 +1238,6 @@ panelConfirmTarget._rect = { left: 80, top: 800, right: 280, bottom: 840, width:
 rootPanelConfirm.appendChild(panelConfirmTarget)
 pageClick(panelConfirmTarget)
 fire(nowByClass('iconBtn')[0], 'click')
-// --- 元素贴着视口底部时，面板改挂到元素上方，而不是被视口底边压扁 ---------------------
 const lowTop = Number.parseFloat(byClass('panel')[0].style.top)
 check(lowTop < 800 && lowTop <= 900 - 8 - 244,
   'a panel for an element near the bottom opens above it with usable room', String(lowTop))
@@ -1439,13 +1249,9 @@ const bareDrafts = drafts.slice(beforePanelConfirm).filter((body) => body && bod
 const bareDraft = bareDrafts.filter((body) => body.tag === 'strong').pop()
 check(Boolean(bareDraft), 'the untouched panel ✓ publishes the bare pick', JSON.stringify(drafts.slice(beforePanelConfirm).map((d) => d && d.tag)))
 check(Boolean(bareDraft) && !String(bareDraft.comment || '').trim(), 'the bare annotation carries no comment', JSON.stringify(bareDraft && bareDraft.comment))
-
-// --- reopening a page: read-only pins come back from chips with the chips' own numbers --------
-// First leave the interactive picker the way the sidebar does when picking is switched off.
 fakeWindow.__DSH_ELEMENT_REF__.destroy()
 flushTimers()
 pump()
-
 const rsHero = makeNode('h1')
 rsHero.textContent = '原来的标题'
 rsHero._rect = { left: 100, top: 80, right: 500, bottom: 140, width: 400, height: 60, x: 100, y: 80 }
@@ -1464,7 +1270,6 @@ html.appendChild(rsFresh)
 html.appendChild(rsLast)
 const rsLookup = { '#hero-title': rsHero, '#price-tag': rsPrice }
 documentNode.querySelector = (selector) => rsLookup[selector] || null
-
 const rsHosts = () => html.children.filter((child) => child.getAttribute('data-dsh-element-ref') !== null)
 const rsWalk = (node, out = []) => {
   out.push(node)
@@ -1472,7 +1277,6 @@ const rsWalk = (node, out = []) => {
   return out
 }
 const rsClass = (hostNode, name) => rsWalk(hostNode.shadowRoot).filter((node) => String(node.className || '').split(/\s+/).includes(name))
-
 const rsDraftsBefore = drafts.length
 const rsPostsBefore = posts.length
 const rsIntervalsBefore = intervals.length
@@ -1519,10 +1323,9 @@ check(cssText().includes('color:#ff0000') || cssText().includes('color: #ff0000'
 check(rsState && rsState.nextOrder === 6, 'the next pick continues after the highest restored number', JSON.stringify(rsState && { nextOrder: rsState.nextOrder }))
 check((windowListeners.click || []).length === 0, 'the read-only layer adds no page click handlers', String((windowListeners.click || []).length))
 check(rsClass(rsHost, 'refbar').length === 0, 'the read-only pin layer has no floating annotation bar')
-
 const rsRunIntervals = () => {
   for (const fn of intervals.slice(rsIntervalsBefore)) {
-    try { fn() } catch (error) { /* unrelated layout helpers may need real layout */ }
+    try { fn() } catch (error) {}
   }
 }
 rsRunIntervals()
@@ -1541,9 +1344,6 @@ check(rsClass(rsHost, 'mark').length === 4 && rsPillClosed,
   JSON.stringify({ marks: rsClass(rsHost, 'mark').length, pills: rsPills.map((pill) => pill.style.display) }))
 rsApi.destroy({ keepDrafts: true })
 check(drafts.length === rsDraftsBefore && posts.length === rsPostsBefore, 'taking the read-only layer down withdraws no chip')
-
-// --- switching picking back on adopts the same chips: continue numbering, never renumber ------
-// The client passes the ledger rows, not picker-internal state.
 fakeWindow.__DSH_ELEMENT_REF_BOOT__ = {
   mode: 'pick',
   rows: [
@@ -1564,18 +1364,12 @@ check(rsPickMarks().length === 3 && rsPickMarks().some((pin) => pin.textContent 
 rsPickApi.applyCommands(JSON.stringify([{ id: 1, type: 'delete', ref: 'draft-hero-1' }]))
 check(rsPickMarks().map((pin) => pin.textContent).join('|') === '5|6', 'removing one chip leaves the other numbers alone', rsPickMarks().map((pin) => pin.textContent).join('|'))
 fire(rsClass(rsPickHost, 'ok')[0], 'click')
-// 确认并等宿主收到这条草稿、确认它的 chip 已经是 6 之后，下一次点选才该是 7。
 await settle()
 pageClick(rsLast)
 check(rsPickMarks().some((pin) => pin.textContent === '7'), 'a pick after a removal still takes a fresh number, never a freed one', rsPickMarks().map((pin) => pin.textContent).join('|'))
 flushTimers()
 pump()
 check(drafts.length > rsPickDraftsBefore, 'a new pick after reopening is still sent to the host', JSON.stringify({ newDrafts: drafts.length - rsPickDraftsBefore }))
-
-// --- the host is the single numbering authority -------------------------------------------------
-// The picker may guess the next number from the ledger it was booted with; when another tab has
-// moved the counter since then, the host's order reply must move this pin too, and the next pick
-// must continue after the corrected number instead of colliding with it.
 fakeWindow.__DSH_ELEMENT_REF_BOOT__ = {
   mode: 'pick',
   rows: [{ ref: 'draft-hero-1', draftId: 'hero-1', order: 1, scope: 'element', selector: '#hero-title', requirement: '标题再大一点' }],
@@ -1592,8 +1386,6 @@ check(ordChanged === 1 && ordNumbers() === '9|10', 'a host-assigned number settl
 fire(rsClass(ordHost, 'ok')[0], 'click')
 pageClick(rsLast)
 check(ordPins().includes('10'), 'the pick after a host correction continues past the highest number', ordPins().join('|'))
-
-// --- deleting a pin closes ranks: pins follow the host's shifted numbers ---------------------
 fakeWindow.__DSH_ELEMENT_REF_BOOT__ = {
   mode: 'pick',
   rows: [
@@ -1609,7 +1401,6 @@ const shiftApi = fakeWindow.__DSH_ELEMENT_REF__
 const shiftHost = rsHosts().pop()
 const shiftPins = () => rsClass(shiftHost, 'mark').map((pin) => pin.textContent)
 check(shiftPins().join('|') === '1|2|3|4|5' && shiftApi.state().nextOrder === 6, 'five adopted pins start numbered 1 to 5 with the next pick at 6', JSON.stringify({ pins: shiftPins(), next: shiftApi.state().nextOrder }))
-// 截图只描当前这条标注对应的元素：两枚元素针同时在页面上，也不能把另一枚再框一遍。
 globalThis.requestAnimationFrame = (fn) => { timers.push(fn); return timers.length }
 const shiftShot = shiftApi.overlayHidden(true, true, 'draft-r-2')
 const shiftFrames = rsClass(shiftHost, 'shotFrame')
@@ -1658,8 +1449,6 @@ const tailGone = shiftApi.applyCommands(JSON.stringify([
 check(tailGone > 0 && shiftPins().join('|') === '1|2|3' && shiftApi.state().nextOrder === 4, 'deleting the tail pin lowers the candidate even when no other pin had to move', JSON.stringify({ pins: shiftPins(), next: shiftApi.state().nextOrder }))
 pageClick(rsFresh)
 check(shiftPins().join('|') === '1|2|3|4' && shiftApi.state().nextOrder === 4, 'the next pick after the shift takes the lowered candidate number 4', JSON.stringify({ pins: shiftPins(), next: shiftApi.state().nextOrder }))
-
-// --- a renumber broadcast only moves the pickers of the conversation it belongs to ------------
 fakeWindow.__DSH_ELEMENT_REF_BOOT__ = {
   mode: 'pick',
   session: 'sess-shift-a',
@@ -1692,8 +1481,6 @@ check(
   'this conversation\'s delete and renumber commands close the gap on its own picker',
   JSON.stringify({ pins: scopePins(), next: scopeApi.state().nextOrder }),
 )
-
-// --- rapid consecutive picks: distinct numbers from the first paint, before any host reply ----
 flushTimers()
 pump()
 fakeWindow.__DSH_ELEMENT_REF_BOOT__ = { mode: 'pick', session: 'sess-opt', rows: [] }
@@ -1760,8 +1547,6 @@ check(
   'editing one annotation sends only that annotation again',
   JSON.stringify(optEdited.map((entry) => ({ draftId: entry.draftId, comment: entry.comment }))),
 )
-
-// --- while the host has not confirmed yet: unique provisional numbers, cancel closes ranks ---
 flushTimers()
 pump()
 fakeWindow.__DSH_ELEMENT_REF_BOOT__ = { mode: 'pick', session: 'sess-hold', rows: [] }
@@ -1829,8 +1614,6 @@ check(
   'the next quick pick continues at 3 without waiting for its host number',
   JSON.stringify({ pins: holdPins(), state: holdApi.state() }),
 )
-
-// --- floating toolbar: count, hide, peek, drag, send, clear and leave -------------------------
 flushTimers()
 pump()
 const barCopy = makeNode('p')
@@ -1867,7 +1650,6 @@ check(
   'the restored preview text and styles are in place before peeking',
   JSON.stringify({ text: barCopy.textContent, css: cssText() }),
 )
-
 const barEye = barPick('barEye')
 fire(barEye, 'click')
 const barHiddenOk = barHost.classList.contains('tb-marks-hidden')
@@ -1888,7 +1670,6 @@ check(
   'opening an annotation while marks are hidden brings the marks back',
   JSON.stringify({ classes: barHost.classList, status: barStatus().textContent }),
 )
-
 const barPeek = barPick('barPeek')
 fire(barPeek, 'pointerenter')
 const tipShown = barPick('barTip').style.display === 'block'
@@ -1908,7 +1689,6 @@ check(
   JSON.stringify({ peekBack, classes: barHost.classList, text: barCopy.textContent }),
 )
 fire(barPeek, 'pointerleave')
-
 const refbar = barPick('refbar')
 const barGrip = barPick('barGrip')
 fire(barGrip, 'pointerdown', { button: 0, pointerId: 9, clientX: 100, clientY: 880 })
@@ -1926,7 +1706,6 @@ check(
   'dragging the grip moves the bar and keeps it inside the viewport',
   JSON.stringify({ draggingOn, dragPlaced, left: refbar.style.left, top: refbar.style.top }),
 )
-
 const barSend = barPick('barSend')
 const barTrash = barPick('barTrash')
 const barClose = barPick('barClose')
@@ -1955,7 +1734,6 @@ check(
   'the close button asks the sidebar to leave annotation mode',
   JSON.stringify(closeQueued),
 )
-
 barApi.applyCommands(JSON.stringify([{ type: 'delete', ref: 'draft-b-2', session: 'sess-bar' }]))
 check(
   barStatus().textContent === '正在批注 · 1' && !barSend.disabled && !barTrash.disabled,
@@ -1969,11 +1747,6 @@ check(
   'an empty round disables send, clear and hide while the bar stays available to leave',
   JSON.stringify({ status: barStatus().textContent, send: barSend.disabled, trash: barTrash.disabled, eye: barEye.disabled }),
 )
-
-// --- layering: numbers never sit on top of the editing surfaces -------------------------------
-// Pins are clickable, so being on top is not just cosmetic: a badge over the bubble or the style
-// panel would swallow the click aimed at the field underneath. Parse the injected stylesheet and
-// keep the tiers ordered from decorations up to transient hints.
 const zIndexOf = (rule) => {
   const match = source.match(new RegExp(rule.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\{[^}]*?z-index:(\\d+)'))
   return match ? Number(match[1]) : NaN
@@ -1992,6 +1765,5 @@ check(zShot < zRegion && zRegion < zBand && zBand < zMark,
   'pick badges sit above the outlines and dashed frames', JSON.stringify({ zShot, zRegion, zBand, zMark }))
 check(zMark < Number(zEdit) && zEdit < zColor && zColor < zMenu && zMenu < zToast,
   'numbers stay below the story bubble, style panel, colour picker, menus and hints', JSON.stringify({ zMark, zEdit, zColor, zMenu, zToast }))
-
 process.stdout.write(failures === 0 ? '\nannotation picker: all checks passed\n' : `\nannotation picker: ${failures} check(s) failed\n`)
 if (failures > 0) process.exitCode = 1

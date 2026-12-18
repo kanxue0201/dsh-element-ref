@@ -1,33 +1,17 @@
-/**
- * Host-half smoke test: mount lib/index.js against a stand-in webServer, exercise
- * every route, and check the picker placeholder got substituted.
- *
- *   node scripts/smoke-server.mjs
- */
 import { createServer, request } from 'node:http'
 import { readFileSync as readText, rmSync, writeFileSync as writeText } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join as joinPath } from 'node:path'
-
-// Keep this run's log in a file of its own: the real one is what a live failure is read from, and
-// trimming it down for a test would throw that away. The limit stays tiny so the trim is observable.
 process.env.DSH_ELEMENT_REF_LOG = joinPath(tmpdir(), 'dsh-element-ref-smoke.log')
 process.env.DSH_ELEMENT_REF_LOG_LIMIT = '4'
-// A tool call may wait this long for a just-picked picture's screenshot; keep the non-arrival check short.
 process.env.DSH_ELEMENT_REF_SHOT_WAIT_MS = '600'
 writeText(process.env.DSH_ELEMENT_REF_LOG, '')
-// A run starts from an empty ledger, never from the user's real saved state.
 process.env.DSH_ELEMENT_REF_DATA = joinPath(tmpdir(), `dsh-element-ref-smoke-${process.pid}-${Date.now()}.json`)
 rmSync(process.env.DSH_ELEMENT_REF_DATA, { force: true })
-
 import { apply, inject, name } from '../lib/index.js'
-
 const routes = new Map()
 const effects = []
 const tools = new Map()
-
-// Stand-in for the host's attachment store: enough to prove the tool verifies and saves a real PNG
-// and hands the durable reference to the renderer. The real store does a full image decode itself.
 const savedImages = []
 let attachmentsOn = true
 const fakeAttachments = {
@@ -54,10 +38,6 @@ const fakeAttachments = {
     return ref
   },
 }
-
-// The host exposes `connection` (where the interface logs in). This harness toggles it so both
-// fences can be exercised: the composition's own rejection when it exists, and the header fence
-// that keeps a plugin working on a host which does not expose one.
 let connectionOn = false
 let connectionSays
 const connection = {
@@ -65,7 +45,6 @@ const connection = {
     return connectionSays
   },
 }
-
 const ctx = {
   get(key) {
     if (key === 'attachments' && attachmentsOn) return fakeAttachments
@@ -94,7 +73,6 @@ const ctx = {
     },
   },
 }
-
 const server = createServer((req, res) => {
   const route = routes.get(new URL(req.url, 'http://127.0.0.1').pathname)
   if (!route) {
@@ -105,10 +83,8 @@ const server = createServer((req, res) => {
     res.writeHead(500).end(String(error))
   })
 })
-
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const base = `http://127.0.0.1:${server.address().port}`
-
 let failures = 0
 const check = (ok, label, detail) => {
   if (ok) process.stdout.write(`  ok   ${label}\n`)
@@ -117,7 +93,6 @@ const check = (ok, label, detail) => {
     process.stdout.write(`  FAIL ${label}${detail === undefined ? '' : ` — ${detail}`}\n`)
   }
 }
-
 apply(ctx)
 check(name === 'dsh-element-ref', 'plugin name')
 check(JSON.stringify(inject) === '["webServer","tools"]', 'injects webServer and tools')
@@ -130,17 +105,13 @@ check(
   'every route registered',
   [...routes.keys()].join(', '),
 )
-
 const picker = await (await fetch(`${base}/element-ref/picker.js`)).text()
 check(picker.includes(`"${base}/element-ref"`) || picker.includes(`'${base}/element-ref'`), 'picker endpoint substituted')
 check(!picker.includes('%%ENDPOINT%%'), 'no placeholder left in picker')
 check(picker.includes('captureSnapshot') || picker.includes('outerHTML'), 'picker builds a descriptor')
-
 const empty = await (await fetch(`${base}/element-ref/items`)).json()
 check(Array.isArray(empty.items) && empty.items.length === 0, 'list starts empty')
 check(empty.endpoint === `${base}/element-ref`, 'list reports its endpoint', empty.endpoint)
-
-// --- a live draft: what the page is still writing shows up in the composer ---------------
 const drafted = await (await fetch(`${base}/element-ref/draft`, {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
@@ -160,7 +131,6 @@ await fetch(`${base}/element-ref/draft`, {
 })
 const noDraft = await (await fetch(`${base}/element-ref/items`)).json()
 check(noDraft.items.length === 0, 'draft withdrawn', JSON.stringify(noDraft.items))
-
 const descriptor = {
   page: 'http://localhost:5173/pricing',
   pageTitle: 'Pricing',
@@ -184,20 +154,14 @@ const collected = await fetch(`${base}/element-ref/collect`, {
 const collectedBody = await collected.json()
 check(collected.status === 200 && collectedBody.ref === 'el-1', 'collect stores a descriptor', JSON.stringify(collectedBody))
 check(collected.headers.get('access-control-allow-origin') === '*', 'collect answers CORS')
-
 const one = await (await fetch(`${base}/element-ref/items`)).json()
 check(one.items.length === 1 && one.items[0].selector === descriptor.selector, 'list returns the pick')
 check(typeof one.items[0].receivedAt === 'string', 'pick carries receivedAt')
-
-// The model-facing rows say at least what the message card says: the source hint, the ancestors,
-// the role and the id travel with the row instead of living only in the prompt text.
 const earlyRows = JSON.parse((await tools.get('element_ref_details').execute({})).text)
 check(earlyRows.length === 1 && earlyRows[0].source === descriptor.source, 'the tool row carries the source hint', JSON.stringify(earlyRows[0]).slice(0, 200))
 check(earlyRows[0].ancestors === descriptor.ancestors && earlyRows[0].role === 'button', 'the tool row carries ancestors and role')
 check('elementId' in earlyRows[0] && earlyRows[0].elementId === '', 'the tool row carries the elementId field')
 check(!('textRange' in earlyRows[0]), 'a plain element pick carries no text range field', JSON.stringify(earlyRows[0]).slice(0, 120))
-
-// 还没发出去的草稿也要能读：用户刚点完、还没按发送的时候，工具就要看得见这一行。
 const earlyDraft = await (await fetch(`${base}/element-ref/draft`, {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
@@ -211,17 +175,13 @@ await fetch(`${base}/element-ref/draft`, {
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ draftId: 'live-1', remove: true }),
 })
-
-// --- model reads of the live page: a job queue the renderer drains and answers -------------------
 const resolveTool = tools.get('element_ref_resolve')
 const verifyTool = tools.get('element_ref_verify')
 check(resolveTool && verifyTool && typeof resolveTool.execute === 'function', 'registers the resolve and verify tools')
-
 const unknownOrder = JSON.parse((await verifyTool.execute({ order: 9 })).text)
 check(unknownOrder.ok === false && /no annotation with order 9/.test(unknownOrder.error), 'verify names the missing annotation', JSON.stringify(unknownOrder))
 const emptySelector = JSON.parse((await resolveTool.execute({ selector: '  ' })).text)
 check(emptySelector.ok === false && emptySelector.error === 'selector is empty', 'resolve refuses an empty selector', JSON.stringify(emptySelector))
-
 const pendingResolve = resolveTool.execute({ selector: '#plan-pro > button.cta', text: 'Pro', waitMs: 1200 })
 await new Promise((resolve) => setTimeout(resolve, 30))
 const queued = await (await fetch(`${base}/element-ref/jobs?since=0`)).json()
@@ -245,8 +205,6 @@ const lateAnswer = await (await fetch(`${base}/element-ref/job-result`, {
   body: JSON.stringify({ id: 9999, ok: true }),
 })).json()
 check(lateAnswer.ok === false, 'an answer for an unknown job is noted, not applied', JSON.stringify(lateAnswer))
-
-// verify by annotation: the selector and the asked-for CSS (and the new copy) come from the row.
 await fetch(`${base}/element-ref/collect`, {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
@@ -264,7 +222,6 @@ check(cssRows[1].cssAdjustments && cssRows[1].cssAdjustments.color === '#a25757'
 check(cssRows[1].frame && cssRows[1].frame.selector === 'iframe#story' && cssRows[1].frame.title === 'Story', 'the tool row names the iframe the selector lives in', JSON.stringify(cssRows[1].frame))
 check(cssRows[1].previewLimits === '边框预览在上边被页面样式压住，其余 3 条边已生效', 'the tool row carries the preview limit', cssRows[1].previewLimits)
 check(cssRows[0].frame === null && cssRows[0].previewLimits === '', 'top-page rows have frame null and no limit', JSON.stringify([cssRows[0].frame, cssRows[0].previewLimits]))
-// The row's ref is assigned by the host (the deleted word pin used one up), so read it back.
 const cssRef = (await (await fetch(`${base}/element-ref/items`)).json()).items[1].ref
 const pendingVerify = verifyTool.execute({ ref: cssRef, styles: { 'font-size': '14px' }, count: 1 })
 await new Promise((resolve) => setTimeout(resolve, 30))
@@ -287,8 +244,6 @@ const removedCss = await (await fetch(`${base}/element-ref/delete`, {
   body: JSON.stringify({ ref: cssRef }),
 })).json()
 check(removedCss.count === 1, 'the css pick is removed again', JSON.stringify(removedCss))
-
-// --- annotations: comment edits become commands the page polls for ------------------------
 const updated = await (await fetch(`${base}/element-ref/update`, {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
@@ -297,14 +252,12 @@ const updated = await (await fetch(`${base}/element-ref/update`, {
 check(updated.ok === true, 'update accepts a comment', JSON.stringify(updated))
 const withComment = await (await fetch(`${base}/element-ref/items`)).json()
 check(withComment.items[0].requirement === '标题再大一点', 'comment reaches the annotation list')
-
 const cmds = await (await fetch(`${base}/element-ref/commands?since=0`)).json()
 check(
   cmds.commands.some((c) => c.type === 'comment' && c.ref === 'el-1'),
   'comment is queued for the page',
   JSON.stringify(cmds.commands),
 )
-
 const focus = await (await fetch(`${base}/element-ref/command`, {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
@@ -313,30 +266,24 @@ const focus = await (await fetch(`${base}/element-ref/command`, {
 check(focus.ok === true && typeof focus.id === 'number', 'focus command accepted', JSON.stringify(focus))
 const afterFocus = await (await fetch(`${base}/element-ref/commands?since=${focus.id}`)).json()
 check(afterFocus.commands.length === 0, 'commands cursor advances')
-
 const badCommand = await fetch(`${base}/element-ref/command`, {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ type: 'nuke', ref: 'el-1' }),
 })
 check(badCommand.status === 400, 'unknown command rejected', badCommand.status)
-
 const options = await fetch(`${base}/element-ref/collect`, { method: 'OPTIONS' })
 check(options.status === 204, 'preflight answered', options.status)
-
 const bad = await fetch(`${base}/element-ref/collect`, { method: 'POST', body: 'not json' })
 check(bad.status === 400, 'malformed body rejected', bad.status)
-
 const getCollect = await fetch(`${base}/element-ref/collect`)
 check(getCollect.status === 405, 'GET rejected on collect', getCollect.status)
-
 const removed = await (await fetch(`${base}/element-ref/delete`, {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ ref: 'el-1' }),
 })).json()
 check(removed.count === 0, 'delete removes the pick', JSON.stringify(removed))
-
 const restored = await (await fetch(`${base}/element-ref/restore`, {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
@@ -344,20 +291,15 @@ const restored = await (await fetch(`${base}/element-ref/restore`, {
 })).json()
 const afterRestore = await (await fetch(`${base}/element-ref/items`)).json()
 check(restored.ok === true && afterRestore.items.length === 1, 'restore brings the pick back', JSON.stringify(restored))
-
 await fetch(`${base}/element-ref/collect`, { method: 'POST', body: JSON.stringify(descriptor) })
 const cleared = await (await fetch(`${base}/element-ref/clear`, { method: 'POST', body: '{}' })).json()
 check(cleared.count === 0, 'clear empties the list', JSON.stringify(cleared))
-
 const afterClear = await (await fetch(`${base}/element-ref/commands?since=0`)).json()
 check(
   afterClear.commands.length === 1 && afterClear.commands[0].type === 'cancel',
   'clear drops the replayable queue and leaves only the cancel command',
   JSON.stringify(afterClear.commands),
 )
-
-// Ownership: the conversation a pick happened in is recorded with the row, and a later draft from
-// another conversation must not steal it.
 await fetch(`${base}/element-ref/collect`, {
   method: 'POST',
   body: JSON.stringify({ ...descriptor, session: 'task-a' }),
@@ -387,9 +329,6 @@ check(
   JSON.stringify(keptRow && keptRow.session),
 )
 await fetch(`${base}/element-ref/clear`, { method: 'POST', body: '{}' })
-
-// A sent round must stay readable for the model but never come back to the composer — not even
-// after a reload, which is what an in-memory "already sent" set failed to survive.
 await fetch(`${base}/element-ref/collect`, { method: 'POST', body: JSON.stringify(descriptor) })
 const sent = await (await fetch(`${base}/element-ref/items`)).json()
 const sentRef = sent.items[0].ref
@@ -405,9 +344,6 @@ check(
   'a consumed row stays readable but is flagged spent',
   JSON.stringify(afterConsume.items),
 )
-
-// A brand-new task has no id yet, so its picks share one bucket; once the task is named those rows
-// must leave /items entirely — the agent tool lists them, and they are no longer the user's work.
 await fetch(`${base}/element-ref/collect`, {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
@@ -425,9 +361,6 @@ check(
   'nothing named new-task survives a purge',
   JSON.stringify(afterPurge.items.map((row) => row.session)),
 )
-
-// A picked picture has no pixels in the markup, so the sidebar posts a PNG and the row carries the
-// path; the agent tool is what finally hands it to the model.
 const onePixelPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
 const shotRes = await (await fetch(`${base}/element-ref/shot`, {
   method: 'POST',
@@ -440,8 +373,6 @@ check(withShot.items[0].screenshot === shotRes.path, 'the row carries its screen
 const details = await tools.get('element_ref_details').execute({})
 const shotName = shotRes.path.split(/[\\/]/).pop()
 check(details.text.includes(shotName), 'the model-facing tool hands over the screenshot path', details.text.slice(0, 200))
-
-// --- a picked picture travels as a picture, not only as markup or a path ----------------------
 await fetch(`${base}/element-ref/clear`, { method: 'POST', body: '{}' })
 const pngBytes = Buffer.from(onePixelPng, 'base64')
 const collectPicture = async (fields) => (await (await fetch(`${base}/element-ref/collect`, {
@@ -454,7 +385,6 @@ const shoot = async (ref, data = onePixelPng) => (await (await fetch(`${base}/el
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ ref, data }),
 })).json())
-
 const imgRow = await collectPicture({ selector: '#logo', tag: 'img', id: 'logo', text: '', role: 'img', name: 'B站 b站', outerHTML: '<img id="logo" alt="B站 b站" src="https://i0.hdslb.com/bfs/static/logo.png" width="324" height="156">' })
 const svgRow = await collectPicture({ selector: 'svg.brand', tag: 'svg', text: '', role: 'img', outerHTML: '<svg class="brand"><title>B站</title></svg>' })
 const canvasRow = await collectPicture({ selector: 'canvas#chart', tag: 'canvas', text: '', role: 'img', outerHTML: '<canvas id="chart"></canvas>' })
@@ -465,7 +395,6 @@ const shotB = await shoot(svgRow.ref)
 const shotC = await shoot(canvasRow.ref)
 const shotD = await shoot(divRow.ref)
 check([shotA, shotB, shotC, shotD].every((shot) => shot.ok === true), 'the pictures and the plain row each have a screenshot')
-
 attachmentsOn = false
 const withoutStore = await tool.execute({})
 attachmentsOn = true
@@ -479,7 +408,6 @@ check(
   withoutStore.pictures.length === 0 && tool.output.render({}, withoutStore).length === 1,
   'nothing is rendered as an image when it could not be attached',
 )
-
 const beforeSaves = savedImages.length
 const withPictures = await tool.execute({})
 const pictureRows = JSON.parse(withPictures.text)
@@ -555,9 +483,6 @@ check(
   'asking for one picture returns only that picture',
   JSON.stringify(onePicture.pictures),
 )
-
-// A picture sent the instant it was picked may not have its screenshot yet. The tool waits a bounded
-// moment for the renderer to finish taking it rather than telling the model there is no picture.
 const lateRow = await collectPicture({ selector: '#late-logo', tag: 'img', text: '', outerHTML: '<img id="late-logo">' })
 const pendingPicture = tool.execute({ order: lateRow.order })
 await new Promise((resolve) => setTimeout(resolve, 120))
@@ -587,9 +512,6 @@ check(
   'bytes that are not a supported picture are refused and reported, not attached',
   JSON.stringify(junkDetail.image),
 )
-
-// A pick lives in `drafts` until it is consumed. Consuming used to delete that only copy, so the
-// agent tool answered "[]" for a message the user had just sent. The row must survive as spent.
 await fetch(`${base}/element-ref/clear`, { method: 'POST', body: '{}' })
 await fetch(`${base}/element-ref/draft`, {
   method: 'POST',
@@ -616,10 +538,6 @@ check(
   'the tool still answers for a draft the user just sent',
   draftDetails.text.slice(0, 200),
 )
-
-// --- who may call a route at all ---------------------------------------------------------
-// The routes write rows the model reads, so a web page the user happens to have open must not be
-// able to use them. These probes go through raw `http` because `fetch` refuses a spoofed Host.
 const probe = (path, options = {}) => new Promise((resolve) => {
   const req = request(`${base}${path}`, { method: options.method ?? 'GET', headers: options.headers ?? {} }, (res) => {
     let body = ''
@@ -630,7 +548,6 @@ const probe = (path, options = {}) => new Promise((resolve) => {
   req.on('error', (error) => resolve({ status: 0, body: String(error) }))
   req.end()
 })
-
 const foreignHost = await probe('/element-ref/items', { headers: { host: 'evil.example' } })
 check(foreignHost.status === 403, 'a non-loopback Host is refused', String(foreignHost.status))
 const foreignOrigin = await probe('/element-ref/items', { headers: { origin: 'https://example.com' } })
@@ -653,9 +570,6 @@ check(
   'the debug log records a refusal',
   JSON.stringify(refusedDebug.beacons.slice(-2)),
 )
-
-// With the host service present it decides alone: the panel carries its login cookie, a page that
-// just happens to run on this machine does not.
 connectionOn = true
 connectionSays = 401
 const anonymous = await probe('/element-ref/items')
@@ -664,14 +578,8 @@ connectionSays = undefined
 const trusted = await probe('/element-ref/items')
 check(trusted.status === 200, 'the host service admits the interface', String(trusted.status))
 connectionOn = false
-
 const missing = await fetch(`${base}/element-ref/nothing`)
 check(missing.status === 404, 'unknown path stays unhandled', missing.status)
-
-// A process can hold two instances of this plugin: the profile lists the package as a bundle and
-// also resolves it as a dependency, so the app mounts it twice with separate module scopes. A POST
-// lands in one instance's routes while the tool call lands in the other — the library must be
-// shared, or the sidebar shows the pick and the model reads an empty list.
 const routesB = new Map()
 const toolsB = new Map()
 const effectsB = []
@@ -714,9 +622,6 @@ check(
 )
 await postDraft({ draftId: 'two-instances', remove: true })
 for (const dispose of effectsB.reverse()) dispose()
-
-// The host log is a debugging aid; it must not grow without bound. (This run's log only: see the
-// DSH_ELEMENT_REF_LOG override at the top of the file.)
 const hostLogFile = process.env.DSH_ELEMENT_REF_LOG
 for (let i = 0; i < 6; i += 1) {
   await fetch(`${base}/element-ref/collect`, {
@@ -727,17 +632,13 @@ for (let i = 0; i < 6; i += 1) {
 }
 const logLines = readText(hostLogFile, 'utf8').split('\n').filter(Boolean).length
 check(logLines <= 6, 'the host log is trimmed instead of growing forever', logLines)
-// The file is the only record that survives a restart, so the families a wrong pick is diagnosed
-// from have to reach it: the chip rail, the seat, the owner, and the two newest reports.
 const hostSource = readText(new URL('../lib/index.js', import.meta.url), 'utf8')
 check(
   hostSource.includes('|^hero-|^marker-splice$'),
   'the host log keeps the hero bridge and the marker splice reports',
 )
-
 for (const { dispose } of effects.reverse()) dispose()
 check(routes.size === 0, 'effects dispose their routes', routes.size)
-
 server.close()
 process.stdout.write(failures === 0 ? '\nhost half: all checks passed\n' : `\nhost half: ${failures} check(s) failed\n`)
 process.exitCode = failures === 0 ? 0 : 1
