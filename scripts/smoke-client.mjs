@@ -820,7 +820,11 @@ check(!regionText.includes('元素选择器：'), 'a region row has no selector'
 
 // --- the picker itself offers the annotation UI ---------------------------------------
 const pickerSource = await readFile(new URL('../lib/picker.js', import.meta.url), 'utf8')
-check(!pickerSource.includes('正在批注'), 'the picker has no floating bar: sending lives in the composer only')
+check(
+  pickerSource.includes("'正在批注 · ' + count") && pickerSource.includes('function buildToolbar()')
+    && !clientSource.includes('正在批注 · '),
+  'the picker builds the floating toolbar and the sidebar only answers its toolbar actions',
+)
 const clientPinApi = Number((clientSource.match(/const PICKER_API = (\d+)/) || [])[1] || 0)
 const servedPinApi = Number(/^\s*version:\s*(\d+)\s*,/m.exec(pickerSource)?.[1] || 0)
 check(clientPinApi > 0 && servedPinApi === clientPinApi, 'the served picker and the client speak the same pin API', `${servedPinApi} vs ${clientPinApi}`)
@@ -860,7 +864,7 @@ const frames = [{
     // The restore pass reads what is installed as JSON. The stand-in page only ever runs the
     // interactive picker, so report it that way.
     if (source.indexOf('JSON.stringify({mode:') !== -1) {
-    return Promise.resolve(page.armed ? JSON.stringify({ mode: 'pick', installed: true, version: 153 }) : '')
+    return Promise.resolve(page.armed ? JSON.stringify({ mode: 'pick', installed: true, version: 154 }) : '')
     }
     if (source.indexOf('!!') === 0) return Promise.resolve(page.armed)
     if (source.indexOf('typeof h.destroy') !== -1) return Promise.resolve(page.armed)
@@ -1277,7 +1281,7 @@ check(
       executeJavaScript(code) {
         state.calls.push(code)
         if (code.indexOf('JSON.stringify({mode:') !== -1) {
-    return Promise.resolve(state.picker ? JSON.stringify({ mode: state.picker.mode, installed: true, version: 153 }) : '')
+    return Promise.resolve(state.picker ? JSON.stringify({ mode: state.picker.mode, installed: true, version: 154 }) : '')
         }
         if (code === 'String(location.href)') return Promise.resolve(state.url)
         if (code.indexOf('__DSH_ELEMENT_REF__.destroy') !== -1) {
@@ -1291,7 +1295,7 @@ check(
         if (code.indexOf('window.__DSH_ELEMENT_REF_GO__=true') === 0) {
           const parsed = code.match(/window\.__DSH_ELEMENT_REF_BOOT__=(\{.*?\});\n/)
           const boot = parsed ? JSON.parse(parsed[1]) : null
-    state.picker = { mode: boot && boot.mode === 'restore' ? 'restore' : 'pick', version: 153, boot }
+    state.picker = { mode: boot && boot.mode === 'restore' ? 'restore' : 'pick', version: 154, boot }
           state.injected.push(state.picker)
           return Promise.resolve(true)
         }
@@ -1334,7 +1338,7 @@ check(
   )
 
   // The user opens picking on page one: that live picker is left alone, even while other pages redraw.
-    guestOne.state.picker = { mode: 'pick', version: 153, installed: true }
+    guestOne.state.picker = { mode: 'pick', version: 154, installed: true }
   items.push({ ref: 'r-a4', order: 4, batch: 'rb1', scope: 'element', selector: '#d', page: PAGE_ONE, requirement: '再加一处', session: R })
   ledger.orders.rb1 = 4
   await store.refresh()
@@ -1610,6 +1614,115 @@ check(
   ledger.openBatches = {}
   delete composerCard.closest
   delete composerCard.querySelector
+}
+
+// --- the floating toolbar asks the sidebar for close / clear / send --------------------------
+{
+  const {
+    store, drainOutbox, handleToolbarAction, sendRoundFromToolbar, toolbarState, SHARED_ROOT, inputs,
+  } = plugin.__test
+  const TOOL = 'sess-tool'
+  const toolArea = fakeElement('div')
+  toolArea.setAttribute('data-conversation-session', TOOL)
+  composerCard.closest = (selector) => (selector === '[data-conversation-session]' ? toolArea : null)
+  composerCard.querySelector = () => null
+  const toolRows = [
+    {
+      ref: 't-1', draftId: 't1', order: 1, batch: 'tb1', scope: 'element', selector: '#a', tag: 'a',
+      page: 'https://tool.test/page', requirement: '第一处', shown: true, session: TOOL,
+    },
+    {
+      ref: 't-2', draftId: 't2', order: 2, batch: 'tb1', scope: 'element', selector: '#b', tag: 'b',
+      page: 'https://tool.test/page', requirement: '第二处', shown: false, session: TOOL,
+    },
+  ]
+  items.splice(0, items.length, ...toolRows)
+  ledger.orders = { tb1: 1 }
+  ledger.openBatches = { [TOOL]: 'tb1' }
+  await store.refresh()
+  check(plugin.__test.visibleSessionId() === TOOL, 'the toolbar tests have a named conversation on screen')
+
+  const hadInput = inputs.has(TOOL)
+  const oldInput = inputs.get(TOOL)
+  let submitted = 0
+  const fakeActions = { submit() { submitted += 1 } }
+  inputs.set(TOOL, fakeActions)
+  const hadDisarm = Object.prototype.hasOwnProperty.call(SHARED_ROOT, 'disarm')
+  const oldDisarm = SHARED_ROOT.disarm
+  const fakeTimer = globalThis.setTimeout
+  const realFetch = globalThis.fetch
+  const posted = []
+  globalThis.fetch = async (url, options = {}) => {
+    posted.push({ url: String(url), body: options.body ? JSON.parse(options.body) : null })
+    return realFetch(url, options)
+  }
+  try {
+    // Not final yet: Send must keep waiting, then give up at the deadline without submitting.
+    toolbarState.present = new Set(['t-1'])
+    let clock = 1000000
+    const realNow = Date.now
+    Date.now = () => clock
+    globalThis.setTimeout = (fn) => { clock += 200; Promise.resolve().then(fn); return 0 }
+    let timedOut = null
+    try {
+      timedOut = await sendRoundFromToolbar({ session: TOOL, draftIds: ['t1', 't2'] })
+    } finally {
+      Date.now = realNow
+      globalThis.setTimeout = fakeTimer
+    }
+    check(
+      timedOut === false && submitted === 0 && toolbarState.sending === false,
+      'toolbar Send waits for the final chip and refuses to submit a half-settled round',
+      JSON.stringify({ timedOut, submitted, sending: toolbarState.sending }),
+    )
+
+    // The host has now confirmed the second draft and the chip is visible: Submit may run.
+    items[1].shown = true
+    toolbarState.present = new Set(['t-1', 't-2'])
+    const sent = await handleToolbarAction({ action: 'send', session: TOOL, draftIds: ['t1', 't2'] })
+    for (let i = 0; i < 8; i += 1) await new Promise((resolve) => setImmediate(resolve))
+    check(
+      sent === true && submitted === 1 && toolbarState.sending === false
+        && posted.some((call) => call.url.includes('/consume') && call.body.refs.length === 2),
+      'once every draft is final and visible, toolbar Send submits the message and settles the round',
+      JSON.stringify({ sent, submitted, posted: posted.map((call) => call.url) }),
+    )
+
+    // Closing is a control action: the outbox hands it straight to disarm, never as a draft.
+    const disarmCalls = []
+    SHARED_ROOT.disarm = async (tell) => { disarmCalls.push(tell); return true }
+    const draftsBefore = posted.filter((call) => call.url.endsWith('/draft')).length
+    const toolbarFrame = {
+      executeJavaScript: async () => JSON.stringify([{ kind: 'toolbar', body: { action: 'close', session: TOOL } }]),
+    }
+    await drainOutbox(toolbarFrame)
+    check(
+      disarmCalls.length === 1 && disarmCalls[0] === false
+        && posted.filter((call) => call.url.endsWith('/draft')).length === draftsBefore,
+      'a toolbar close from the outbox disarms picking instead of being posted as a draft',
+      JSON.stringify({ disarmCalls, newDrafts: posted.filter((call) => call.url.endsWith('/draft')).length - draftsBefore }),
+    )
+
+    // Clearing goes through the same whole-round cleanup the dock uses, tagged with this chat.
+    const cleared = await handleToolbarAction({ action: 'clear', session: TOOL })
+    check(
+      cleared === true && posted.some((call) => call.url.endsWith('/clear') && call.body.session === TOOL),
+      'toolbar Clear asks the host to drop this conversation\'s pending round',
+      JSON.stringify({ cleared, posted: posted.map((call) => call.url) }),
+    )
+  } finally {
+    globalThis.fetch = realFetch
+    globalThis.setTimeout = fakeTimer
+    if (hadDisarm) SHARED_ROOT.disarm = oldDisarm
+    else delete SHARED_ROOT.disarm
+    if (hadInput) inputs.set(TOOL, oldInput)
+    else inputs.delete(TOOL)
+    delete composerCard.closest
+    delete composerCard.querySelector
+    items.splice(0, items.length)
+    ledger.orders = {}
+    ledger.openBatches = {}
+  }
 }
 
 process.stdout.write(failures === 0 ? '\ninterface half: all checks passed\n' : `\ninterface half: ${failures} check(s) failed\n`)

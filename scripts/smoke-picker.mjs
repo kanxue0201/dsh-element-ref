@@ -500,7 +500,7 @@ check(markers().length === 1, 'clicking an element pins it', String(markers().le
 check(markers()[0] && markers()[0].textContent === '1', 'the pin carries its order')
 const bubble = () => byClass('pill')[0]
 check(bubble() && bubble().style.display === 'flex', 'the comment pill opens under the pin')
-check(byText('正在批注 · 1').length === 0, 'no floating bar any more: the composer owns sending')
+check(byText('正在批注 · 1').length === 1, 'the floating bar appears and counts the first annotation')
 
 // --- a pin waits for the ✓: nothing reaches the composer before then ---------------------
 flushTimers()
@@ -1518,6 +1518,7 @@ check(rsPrice.textContent === '¥99', 'the saved wording preview is shown again 
 check(cssText().includes('color:#ff0000') || cssText().includes('color: #ff0000'), 'the saved colour preview is applied again', cssText())
 check(rsState && rsState.nextOrder === 6, 'the next pick continues after the highest restored number', JSON.stringify(rsState && { nextOrder: rsState.nextOrder }))
 check((windowListeners.click || []).length === 0, 'the read-only layer adds no page click handlers', String((windowListeners.click || []).length))
+check(rsClass(rsHost, 'refbar').length === 0, 'the read-only pin layer has no floating annotation bar')
 
 const rsRunIntervals = () => {
   for (const fn of intervals.slice(rsIntervalsBefore)) {
@@ -1827,6 +1828,146 @@ check(
   holdPins() === '1|2|3' && holdApi.state().settled.join('') === '110' && holdApi.state().nextOrder === 3,
   'the next quick pick continues at 3 without waiting for its host number',
   JSON.stringify({ pins: holdPins(), state: holdApi.state() }),
+)
+
+// --- floating toolbar: count, hide, peek, drag, send, clear and leave -------------------------
+flushTimers()
+pump()
+const barCopy = makeNode('p')
+barCopy.textContent = '原始文案'
+barCopy._rect = { left: 320, top: 520, right: 720, bottom: 560, width: 400, height: 40, x: 320, y: 520 }
+rsLookup['#bar-copy'] = barCopy
+root.appendChild(barCopy)
+fakeWindow.__DSH_ELEMENT_REF_BOOT__ = {
+  mode: 'pick',
+  session: 'sess-bar',
+  rows: [
+    { ref: 'draft-b-1', draftId: 'b-1', order: 1, scope: 'element', selector: '#hero-title', requirement: '一' },
+    {
+      ref: 'draft-b-2', draftId: 'b-2', order: 2, scope: 'element', selector: '#bar-copy', requirement: '改文案',
+      adjustments: { 文本: '预览文案' }, cssAdjustments: { fontSize: '28px' },
+    },
+  ],
+}
+fakeWindow.__DSH_ELEMENT_REF_SESSION__ = 'sess-bar'
+boot()
+const barApi = fakeWindow.__DSH_ELEMENT_REF__
+barApi.useHost(true)
+const barHost = rsHosts().pop()
+const barPick = (name) => rsClass(barHost, name)[0]
+const barStatus = () => barPick('barStatus')
+check(
+  rsClass(barHost, 'refbar').length === 1 && barPick('refbar').getAttribute('role') === 'toolbar'
+    && barStatus().textContent === '正在批注 · 2',
+  'the floating bar appears once with the live annotation count',
+  JSON.stringify({ bars: rsClass(barHost, 'refbar').length, status: barStatus() && barStatus().textContent }),
+)
+check(
+  barCopy.textContent === '预览文案' && cssText().includes('28px'),
+  'the restored preview text and styles are in place before peeking',
+  JSON.stringify({ text: barCopy.textContent, css: cssText() }),
+)
+
+const barEye = barPick('barEye')
+fire(barEye, 'click')
+const barHiddenOk = barHost.classList.contains('tb-marks-hidden')
+  && barStatus().textContent === '正在批注 · 2'
+  && barEye.getAttribute('aria-pressed') === 'true'
+  && barEye.getAttribute('aria-label') === '显示标注'
+fire(barEye, 'click')
+check(
+  barHiddenOk && !barHost.classList.contains('tb-marks-hidden')
+    && barEye.getAttribute('aria-pressed') === 'false' && barEye.getAttribute('aria-label') === '隐藏标注',
+  'the eye hides every page mark but keeps the bar and its count, then brings them back',
+  JSON.stringify({ hidden: barHiddenOk, classes: barHost.classList, label: barEye.getAttribute('aria-label') }),
+)
+fire(barEye, 'click')
+pageClick(rsHero)
+check(
+  !barHost.classList.contains('tb-marks-hidden') && barStatus().textContent === '正在批注 · 2',
+  'opening an annotation while marks are hidden brings the marks back',
+  JSON.stringify({ classes: barHost.classList, status: barStatus().textContent }),
+)
+
+const barPeek = barPick('barPeek')
+fire(barPeek, 'pointerenter')
+const tipShown = barPick('barTip').style.display === 'block'
+fire(barPeek, 'pointerdown', { button: 0, pointerId: 7 })
+const peekOn = barHost.classList.contains('tb-peek')
+const peekOriginal = barCopy.textContent === '原始文案' && cssText() === ''
+fire(barPeek, 'pointerup', { button: 0, pointerId: 7 })
+const peekBack = barCopy.textContent === '预览文案' && cssText().includes('28px')
+check(
+  tipShown && peekOn && peekOriginal,
+  'holding the peek button shows the original page with preview text and rules set aside',
+  JSON.stringify({ tipShown, peekOn, peekOriginal, text: barCopy.textContent, css: cssText() }),
+)
+check(
+  peekBack && !barHost.classList.contains('tb-peek'),
+  'releasing the peek button restores the preview text and rules',
+  JSON.stringify({ peekBack, classes: barHost.classList, text: barCopy.textContent }),
+)
+fire(barPeek, 'pointerleave')
+
+const refbar = barPick('refbar')
+const barGrip = barPick('barGrip')
+fire(barGrip, 'pointerdown', { button: 0, pointerId: 9, clientX: 100, clientY: 880 })
+const draggingOn = refbar.classList.contains('dragging')
+for (const handler of windowListeners.pointermove || []) {
+  handler({ clientX: 300, clientY: 500, pointerId: 9, preventDefault() {}, stopPropagation() {} })
+}
+const dragPlaced = refbar.style.left === '240px' && refbar.style.top === '8px' && refbar.style.transform === 'none'
+for (const handler of windowListeners.pointerup || []) {
+  handler({ pointerId: 9, preventDefault() {}, stopPropagation() {} })
+}
+check(
+  draggingOn && dragPlaced && !refbar.classList.contains('dragging') && barApi.state().barPos
+    && barApi.state().barPos.left === 240 && barApi.state().barPos.top === 8,
+  'dragging the grip moves the bar and keeps it inside the viewport',
+  JSON.stringify({ draggingOn, dragPlaced, left: refbar.style.left, top: refbar.style.top }),
+)
+
+const barSend = barPick('barSend')
+const barTrash = barPick('barTrash')
+const barClose = barPick('barClose')
+fire(barSend, 'click')
+const sendQueued = JSON.parse(barApi.drain() || '[]')
+const sendAction = sendQueued.find((entry) => entry.kind === 'toolbar')
+check(
+  sendQueued.length === 1 && sendAction && sendAction.body.action === 'send'
+    && sendAction.body.session === 'sess-bar' && sendAction.body.count === 2
+    && sendAction.body.draftIds.includes('b-1') && sendAction.body.draftIds.includes('b-2'),
+  'the send button hands every annotation id of this round to the sidebar',
+  JSON.stringify(sendQueued),
+)
+fire(barTrash, 'click')
+const clearQueued = JSON.parse(barApi.drain() || '[]')
+check(
+  clearQueued.length === 1 && clearQueued[0].kind === 'toolbar'
+    && clearQueued[0].body.action === 'clear' && clearQueued[0].body.session === 'sess-bar',
+  'the bin asks the sidebar to clear this round',
+  JSON.stringify(clearQueued),
+)
+fire(barClose, 'click')
+const closeQueued = JSON.parse(barApi.drain() || '[]')
+check(
+  closeQueued.length === 1 && closeQueued[0].kind === 'toolbar' && closeQueued[0].body.action === 'close',
+  'the close button asks the sidebar to leave annotation mode',
+  JSON.stringify(closeQueued),
+)
+
+barApi.applyCommands(JSON.stringify([{ type: 'delete', ref: 'draft-b-2', session: 'sess-bar' }]))
+check(
+  barStatus().textContent === '正在批注 · 1' && !barSend.disabled && !barTrash.disabled,
+  'removing one annotation updates the toolbar count',
+  JSON.stringify({ status: barStatus().textContent, sendDisabled: barSend.disabled }),
+)
+barApi.applyCommands(JSON.stringify([{ type: 'delete', ref: 'draft-b-1', session: 'sess-bar' }]))
+check(
+  barStatus().textContent === '正在批注 · 0' && barSend.disabled && barTrash.disabled && barEye.disabled
+    && barEye.getAttribute('aria-pressed') === 'false',
+  'an empty round disables send, clear and hide while the bar stays available to leave',
+  JSON.stringify({ status: barStatus().textContent, send: barSend.disabled, trash: barTrash.disabled, eye: barEye.disabled }),
 )
 
 // --- layering: numbers never sit on top of the editing surfaces -------------------------------
