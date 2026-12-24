@@ -1,6 +1,10 @@
-<img width="720" alt="在 DSH 右栏浏览器里点选网页元素，右侧是修改框与调色板" src="assets/screenshots/01-picker-and-styles.png" />
+<img width="720" alt="在 DSH 右栏浏览器里点选网页元素，右侧是修改框与调色板 / Pick a web element in DSH's sidebar browser, with the annotation panel and color picker on the right" src="assets/screenshots/01-picker-and-styles.png" />
+
+<a id="zh"></a>
 
 # dsh-element-ref · 元素引用
+
+**简体中文** ｜ [English](#english)
 
 **在 DSH 右栏浏览器里点一下网页元素，告诉模型「改这里」，它就知道改哪儿。**
 
@@ -128,5 +132,142 @@ npm run smoke                   # 四套冒烟：宿主路由、界面半、页�
 版本变化见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 许可证
+
+[MIT](LICENSE)
+
+---
+
+<a id="english"></a>
+
+# dsh-element-ref · Element Ref
+
+**English** ｜ [简体中文](#zh)
+
+**Click a web element in DSH's sidebar browser, tell the model “change this,” and it knows exactly where you mean.**
+
+When you edit a page, the hardest part usually isn't writing those few lines of CSS — it's making it clear to the model which part you mean. With a screenshot, it has to guess. With a selector, you have to count elements yourself.
+
+This plugin bundles “which element, what it looks like now, and what you want changed” into one piece of context: click, type a sentence, send it — and the model gets the full picture of that one spot, so the change lands on the element you clicked.
+
+No browser extension to install, and no need to paste a whole page of code into the chat.
+
+## What it does
+
+- **Pick**: Click an element in the sidebar browser and it gets a numbered pin; you can mark several spots on one page in a row. You can also switch to another page and keep picking: every chip shares one numbering sequence, the whole set goes out together, and the model can tell which page each one is on.
+- **A floating toolbar inside the page**: Once picking starts, a small toolbar appears at the bottom of the page and shows “正在批注 · N” (annotating · count) live. Click the eye to hide or bring back the numbers and overlays on the page; hold “看原始页面” (View original page) to see the page as it is without any marks; drag the six dots on the left to move the toolbar; click the trash can to clear every annotation in this round, click the blue “发送” (Send) to send the whole round together, or click × to exit picking (confirmed chips and annotations stay). Its light or dark look follows the system automatically.
+- **Turn picking off without losing annotations**: Click the pick button in the address bar again, or press `Esc` in the page, and you're simply done picking: the numbers on the page hide right away, your mouse works normally again, and the chips, requests, and styles stay in the message box. Turn picking back on and the numbers are restored from the order of the chips; you can keep picking, and new numbers carry on where the last one left off.
+- **Numbers come back after reopening a page or the app**: As long as you haven't turned picking off yourself, refresh or reopen the page, switch back to that tab, or even quit DSH and open it again — whenever the page opens, the numbers are drawn back onto their elements automatically, following the chips' order (read-only, never blocking the mouse). If you did turn picking off manually, the page stays clean until you turn picking on again, when the numbers are restored from the chips. If an element can no longer be found, its chip stays, and only that spot is skipped.
+- **Numbers never get in the way of your edits**: The bubble you're writing in, the style panel, the color picker, and dropdown menus always sit above the numbers. Other numbers won't cover an input box or intercept clicks on a panel.
+- **Select a region**: `Shift + drag`, or `Shift + click`, to box in a whole area. When sent, it comes with a full-page screenshot with the selected region marked by a blue dashed outline — the model sees the whole page and knows which part to change. A single element's screenshot also gets its own dashed outline, and the hover box that follows the mouse never ends up in the shot.
+- **Adjust styles item by item**: Color, font, font size, margin, border, width and height... every change shows up on the page immediately, and when you send, these tweaks are handed to the model as CSS declarations.
+- **The model checks its own work**: After making a change, it can call `element_ref_verify` to re-read the page and compare colors and values by meaning, so you don't have to check by eye.
+- **Images go straight to the model**: When you pick an `<img>`, `<svg>`, or `<canvas>`, the model reading the annotation details receives a screenshot and the attributes of that element directly, instead of having to guess from a tag name or `alt` what the picture shows. The plugin sends only the original image; it doesn't generate image descriptions.
+- **Chips can be undone**: Each blue chip in the message box has a small × in its top-right corner; deleting it with Backspace works too, and that pick is removed along with it.
+- **No stray chips left behind**: When an annotation is deleted, its pick is undone, or the round has been sent or cancelled, the matching chip in the message box disappears on its own within about two seconds — no need to delete them one by one.
+- **Click an annotation to jump to it**: Click an annotation block in the message or a chip in the message box to go back to that spot on the page (the sidebar browser opens, scrolls there, and flashes the outline).
+- **Pick from the tab's context menu**: Right-click a sidebar browser tab and choose “拾取元素” (Pick element) from the menu — it's the same switch as the address bar icon.
+
+## How to use
+
+1. Open the page you want to change in the sidebar browser.
+2. Click the “box + pointer” button on the right of the address bar to start picking. You can also right-click the sidebar browser tab and choose “拾取元素” (Pick element).
+3. Click the element on the page (or `Shift`-drag to box in a region), write a sentence about what you want changed, and click ✓. You can confirm with an empty note — the location itself is information. If you open the panel to adjust styles, you can also click ✓ without writing or changing anything — the chip will still tell the model which element you picked. The panel and bubble float above the numbers, so just fill in the fields you see.
+4. The chip appears in the message box, and you carry on writing. To mark something else, switch straight to another page and keep picking; when you want a break, turn picking off (click the button again or press `Esc`) — the numbers on the page hide immediately, and the chips and requests you've made stay. Turn picking on again and the numbers are restored from the chips.
+5. Send everything you've gathered in this round together: write your message and send as usual, or click the blue “发送” (Send) on the toolbar at the bottom of the page. Once the model has made the changes, refresh the page to see them; if something isn't right, mark another spot, and the model carries on from the previous numbers. To start over, click the trash can on the toolbar to clear this round; click × to exit picking and keep the confirmed annotations.
+
+Gestures:
+
+| Action | What it does |
+| --- | --- |
+| `Click` | Pick an element |
+| `Shift + click` / `Shift + drag` | Select a region |
+| `Alt + click` | Pick the element's parent |
+| `Cmd` / `Ctrl + click` | Send it right away, without opening the bubble |
+| `Esc` | Stop picking (chips stay, numbers on the page hide immediately; if you're writing a comment, confirm that one first) |
+
+Region and full-page annotations have no style panel (there's no specific element to adjust) — just a comment box and ✓.
+
+## Install
+
+**npm (recommended)**
+
+```bash
+dsh plugin --profile web add dsh-element-ref
+```
+
+**Offline zip**
+
+Download the zip from the [latest release](https://github.com/kanxue0201/dsh-element-ref/releases/latest), unzip it, then run:
+
+```bash
+node scripts/install-into-profile.mjs
+```
+
+It installs into `~/.dsh/profiles/desktop` by default; use `--profile` for a different profile, or `--dry-run` to see what it would change first. Restart DSH after installing.
+
+Works with DSH 0.2.2 and 0.3.0: panel detection, the way tabs are opened, and authentication for the local endpoints all adapt to the running version, so it works on either.
+
+**From source**
+
+```bash
+git clone https://github.com/kanxue0201/dsh-element-ref.git
+cd dsh-element-ref
+node scripts/install-into-profile.mjs
+```
+
+## What the model gets
+
+`element_ref_details` returns JSON, one entry per annotation in the current round (drafts you haven't sent yet, or the batch you just sent):
+
+- **Location**: `order` (the number on the chip, continuous across pages in the same round), `ref`, `page` (which web page it's on), `selector`, `tag`, `rect`, and the ancestor structure
+- **Content**: visible text, HTML snapshot (both truncated), 20 key styles
+- **Source**: the React / Vue / Svelte dev file and line number, when available
+- **Your input**: comments, the items you changed in the panel, and the matching CSS declarations
+- **Screenshots**: `screenshot` is the local path of the page screenshot. A picked `img`, `svg`, or `canvas` also has its close-up saved as a DSH attachment and attached directly to the tool result as an image block, with the matching annotation number marked above each image; `image` on the entry says whether it was attached, plus its format, dimensions, and byte count. The plugin doesn't recognize or describe what's in the image; original page text such as `alt` is kept as usual. If the image can't be captured, `image.attached` is `false`, `image.error` gives the reason, and the attributes are still returned as usual.
+
+Whether the model can see the attached images depends on whether the model in the current session supports image input; text-only models get a placeholder note from DSH. When a round has several image annotations, the images are attached together in annotation-number order; when a single annotation is read, only that one image comes with it.
+
+Two more tools:
+
+- `element_ref_resolve({ order | ref | selector })`: reads what a selector looks like at this moment (temporarily stripping preview styles, so you get the page's real values). When you pass `order` or `ref`, it reads on that annotation's own page automatically — if the page isn't open, it opens it in the sidebar.
+- `element_ref_verify({ order | ref | selector, styles })`: goes back to the page and re-reads it, giving you expected / actual / pass or fail for each item. With `order` or `ref`, it checks on the matching page, so annotations from several pages sent in one go can each be verified.
+- In a round that has several pages, an `order` or a `ref` uniquely identifies any one entry, however many there are; if a number isn't found, it looks again in earlier rounds.
+
+## Privacy
+
+- It runs on `127.0.0.1` only, and every request goes through the host's admission check first; other web pages can't reach the data.
+- Screenshots are written to the system temporary folder first; when the model reads an image annotation, the screenshot is saved to the local DSH attachment store and handed to the current session's model along with the tool result, under DSH's own session and model-provider rules. The plugin itself doesn't upload anything or write into your workspace.
+- Annotation records (page URL, element snapshot, comments, and adjustments) are saved locally in `~/.dsh/storages/element-ref/state.json`, used only to restore numbers from your chips after a page or the app is reopened. They aren't uploaded; once sent, the content is governed by DSH's own session records.
+- Uninstalling: just remove the plugin's entries from `dependencies` and `bundles` in the profile.
+
+## Known limitations
+
+- `file://` pages and sites with a strict CSP don't let the page script run; inside a cross-origin iframe you can only pick the `<iframe>` itself.
+- Desktop only: the right sidebar in the web version of DSH can't run page scripts, and clicking the icon will tell you to use the desktop version.
+- A page's own `!important` can hold a border in place; when that happens, it tells you which sides didn't take effect.
+- `element_ref_resolve` / `element_ref_verify` read the page in the sidebar, not in an external browser; with `order` / `ref`, they read the annotation's own page, and open it in the sidebar if it isn't open.
+- Right now only directly picked `<img>`, `<svg>`, and `<canvas>` elements are passed to the model as images; CSS background images, `<video>`, and full-page or region annotations only come with text attributes and a screenshot path.
+- When you quit the app and come back, it won't reopen all the pages you annotated last time. If you didn't turn picking off yourself, the numbers are drawn back from your chips once each page is opened (read-only, never blocking the mouse). If you turned picking off manually, the numbers stay hidden; turn picking on again and they're restored from the chips. If a page was redesigned and an element can't be found, the chip stays, but that spot no longer gets a mark.
+
+## Feedback
+
+If something feels awkward, you've hit a bug, or there's a feature you want, email [1542120178@qq.com](mailto:1542120178@qq.com), or open an [issue](https://github.com/kanxue0201/dsh-element-ref/issues) on the repo.
+
+A screenshot plus one line — “what I clicked, what I expected to see” — is usually all I need to find the problem right away.
+
+## Development
+
+```bash
+node scripts/check-bundle.mjs   # plugin manifest self-check
+npm run smoke                   # four smoke suites: host routes, UI half, page script, multi-page round
+```
+
+When editing `lib/*.js`, use `scripts/apply-edit.mjs`: it validates first and then replaces the file atomically, so a hot reload can't read half a file (see the comment at the top of the script for details). `lib/index.js` is the host half and doesn't hot reload — disable and re-enable the plugin after changing it.
+
+The host half registers a set of local routes (`/element-ref/*`): picker script, page reports, draft sync, command dispatch, screenshot saving, and model read jobs — all of them pass the admission check at the point where they're registered. Search `/element-ref/` in `lib/index.js` for the list.
+
+Version history is in [CHANGELOG.md](CHANGELOG.md).
+
+## License
 
 [MIT](LICENSE)
